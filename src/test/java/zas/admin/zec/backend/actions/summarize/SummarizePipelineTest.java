@@ -77,6 +77,15 @@ class SummarizePipelineTest {
     }
 
     @Test
+    void ocr_pdf_stopsBetweenPagesWhenCancelled() throws IOException {
+        var text = ocr().ocrFile(pdf(3), () -> prompts.size() < 1);
+
+        // Une seule page traitée : la boucle s'arrête dès que shouldContinue renvoie false, avant la 2e page.
+        assertThat(text).isEqualTo("=== PAGE 1 / 3 ===\n\ntexte 1");
+        assertThat(prompts).hasSize(1);
+    }
+
+    @Test
     void ocr_detectsTypeFromContentNotFromName() throws IOException {
         var service = ocr();
 
