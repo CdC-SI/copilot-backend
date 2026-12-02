@@ -13,6 +13,8 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -44,6 +46,7 @@ import zas.admin.zec.backend.tools.ConversationAttachmentTool;
 import zas.admin.zec.backend.tools.DocumentTool;
 import zas.admin.zec.backend.tools.RAGTool;
 import zas.admin.zec.backend.tools.WorkspaceInferenceMonitoringService;
+import zas.admin.zec.backend.tools.mcp.McpToolProvider;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -69,12 +72,14 @@ class RAGChatServiceTest {
     private static final PromptRegistry PROMPTS = new PromptRegistry();
 
     private final ChatModel chatModel = mock(ChatModel.class);
+    private final McpToolProvider mcpToolProvider = mock(McpToolProvider.class);
     private final RAGChatService service = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
             mock(ConversationAttachmentTool.class), mock(WorkspaceInferenceMonitoringService.class),
             new DocumentToolProperties(10), mock(AttachmentRepository.class),
             new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
             new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
-                   ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS, mock(ApplicationEventPublisher.class)));
+                   ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS, mock(ApplicationEventPublisher.class)),
+            mcpToolProvider);
 
     private static final ConsultedSource PROCESS = new ConsultedSource("p", "business_process", "business_process",
             "Processus P", "https://bpanda/p", null, null, "2026.03.02", "Brouillon", "BP-1", null, List.of());
@@ -188,7 +193,7 @@ class RAGChatServiceTest {
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
                         ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS,
-                        mock(ApplicationEventPublisher.class)));
+                        mock(ApplicationEventPublisher.class)), mock(McpToolProvider.class));
         var document = new Document("doc-1", "La rente est versée chaque mois.",
                 Map.of("title", "Mémento rentes", "url", "https://x/rentes", "source", "memento"));
         Map<String, Object> seenContext = new HashMap<>();
@@ -261,6 +266,31 @@ class RAGChatServiceTest {
         assertEquals("", options.getToolContext().get(ToolContextKeys.CTX_WORKSPACE));
         assertTrue(options.getToolCallbacks().stream()
                 .anyMatch(c -> RAGTool.TOOL_NAME.equals(c.getToolDefinition().name())));
+    }
+
+    /** Outils zia-mcp (V1a) : découverts avec le jeton et la langue du tour, ajoutés aux tools natifs, sans doublon. */
+    @Test
+    void mcpToolsAreAddedToTheNativeToolsOfTheTurn() {
+        ToolCallback mcpTool = mock(ToolCallback.class);
+        when(mcpTool.getToolDefinition()).thenReturn(ToolDefinition.builder().name("list_insured_documents")
+                .description("d").inputSchema("{}").build());
+        ToolCallback homonym = mock(ToolCallback.class);
+        when(homonym.getToolDefinition()).thenReturn(ToolDefinition.builder().name(RAGTool.TOOL_NAME)
+                .description("d").inputSchema("{}").build());
+        when(mcpToolProvider.toolCallbacks("Bearer jwt", "fr")).thenReturn(List.of(mcpTool, homonym));
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        service.answer(question(""), "user-1", HISTORY)
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "Bearer jwt"))
+                .collectList().block(Duration.ofSeconds(10));
+
+        var names = ((ToolCallingChatOptions) sentPrompt().getOptions()).getToolCallbacks().stream()
+                .map(c -> c.getToolDefinition().name()).toList();
+        assertEquals(1, names.stream().filter("list_insured_documents"::equals).count());
+        assertEquals(1, names.stream().filter(RAGTool.TOOL_NAME::equals).count());
+        assertEquals("list_insured_documents", names.getLast());
     }
 
     @Test
