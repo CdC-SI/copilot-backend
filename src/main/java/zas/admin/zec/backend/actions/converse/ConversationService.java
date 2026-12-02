@@ -343,8 +343,8 @@ public class ConversationService {
     }
 
     /**
-     * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation. Hors transaction : l'autorisation pour
-     * la conversation (F9a) est validée avant que l'appel ne reprenne.
+     * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation. Hors transaction : aucune connexion
+     * n'est retenue pendant que l'autorisation pour la conversation (F9a) est validée dans sa propre transaction.
      *
      * @see ToolApprovalService#decide(String, String, String, ToolApprovalService.Verdict)
      */

@@ -30,10 +30,11 @@ public class ToolApprovalGrantRepository {
     }
 
     /**
-     * Enregistre l'autorisation (sans effet si elle existe déjà), validée dès le retour : hors de toute transaction
-     * englobante, pour être visible des appels de tool suivants avant que l'appel approuvé ne reprenne.
+     * Enregistre l'autorisation (sans effet si elle existe déjà), validée dès le retour dans sa propre transaction (les
+     * connexions ne sont pas en auto-commit) : elle est visible des appels de tool suivants avant que l'appel approuvé
+     * ne reprenne.
      */
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void grant(String userId, String conversationId, String tool, Instant grantedAt) {
         jdbcTemplate.update("""
                         INSERT INTO tool_approval_grant (user_uuid, conversation_uuid, tool_name, granted_at)
@@ -42,7 +43,8 @@ public class ToolApprovalGrantRepository {
                 userId, conversationId, tool, Timestamp.from(grantedAt));
     }
 
-    /** Retire toutes les autorisations d'une conversation (suppression de la conversation). */
+    /** Retire toutes les autorisations d'une conversation, dans la transaction de sa suppression. */
+    @Transactional
     public void deleteAll(String userId, String conversationId) {
         jdbcTemplate.update("DELETE FROM tool_approval_grant WHERE user_uuid = ? AND conversation_uuid = ?",
                 userId, conversationId);
