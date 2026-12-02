@@ -2,6 +2,8 @@ package zas.admin.zec.backend.persistence.repository;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -27,7 +29,11 @@ public class ToolApprovalGrantRepository {
         return count != null && count > 0;
     }
 
-    /** Enregistre l'autorisation (sans effet si elle existe déjà). */
+    /**
+     * Enregistre l'autorisation (sans effet si elle existe déjà), validée dès le retour : hors de toute transaction
+     * englobante, pour être visible des appels de tool suivants avant que l'appel approuvé ne reprenne.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void grant(String userId, String conversationId, String tool, Instant grantedAt) {
         jdbcTemplate.update("""
                         INSERT INTO tool_approval_grant (user_uuid, conversation_uuid, tool_name, granted_at)

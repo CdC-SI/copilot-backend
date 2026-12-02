@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -239,5 +240,61 @@ class ToolApprovalServiceTest {
         service(Duration.ofSeconds(5)).revokeAll("u1", "c1");
 
         verify(grants).deleteAll("u1", "c1");
+    }
+
+    @Test
+    void deletingTheConversationCancelsItsRequestsSoThatALaterVerdictGrantsNothing() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        var request = approvals.open("u1", "c1", INSURED);
+        var otherConversation = approvals.open("u1", "c2", INSURED);
+
+        approvals.revokeAll("u1", "c1");
+
+        assertEquals(DecisionOutcome.UNKNOWN,
+                approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        assertEquals(Decision.CANCELLED, approvals.await(request.approvalId()));
+        assertEquals(DecisionOutcome.RECORDED, approvals.decide("u1", "c2", otherConversation.approvalId(), Verdict.APPROVE));
+        verify(grants, never()).grant(anyString(), anyString(), anyString(), any());
+        verify(grants).deleteAll("u1", "c1");
+    }
+
+    @Test
+    void deletingTheConversationWaitsForTheVerdictBeingRecordedThenDeletesItsGrant() throws Exception {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        var request = approvals.open("u1", "c1", INSURED);
+        var deletion = new AtomicReference<CompletableFuture<Void>>();
+        var deletedDuringTheGrant = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            deletion.set(CompletableFuture.runAsync(() -> approvals.revokeAll("u1", "c1")));
+            Thread.sleep(100);
+            deletedDuringTheGrant.set(deletion.get().isDone());
+            return null;
+        }).when(grants).grant(anyString(), anyString(), anyString(), any());
+
+        assertEquals(DecisionOutcome.RECORDED,
+                approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        deletion.get().get(5, TimeUnit.SECONDS);
+
+        assertFalse(deletedDuringTheGrant.get());
+        var order = inOrder(grants);
+        order.verify(grants).grant(eq("u1"), eq("c1"), eq(INSURED), any());
+        order.verify(grants).deleteAll("u1", "c1");
+        assertEquals(Decision.APPROVED, approvals.await(request.approvalId()));
+    }
+
+    @Test
+    void expirationDuringTheGrantKeepsTheRecordedVerdict() throws Exception {
+        var approvals = grantingService(Duration.ofMillis(300));
+        var request = approvals.open("u1", "c1", INSURED);
+        var waiting = CompletableFuture.supplyAsync(() -> approvals.await(request.approvalId()));
+        doAnswer(invocation -> {
+            Thread.sleep(600);
+            return null;
+        }).when(grants).grant(anyString(), anyString(), anyString(), any());
+
+        assertEquals(DecisionOutcome.RECORDED,
+                approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+
+        assertEquals(Decision.APPROVED, waiting.get(5, TimeUnit.SECONDS));
     }
 }

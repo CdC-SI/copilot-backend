@@ -10,6 +10,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Limit;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
@@ -342,10 +343,12 @@ public class ConversationService {
     }
 
     /**
-     * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation.
+     * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation. Hors transaction : l'autorisation pour
+     * la conversation (F9a) est validée avant que l'appel ne reprenne.
      *
      * @see ToolApprovalService#decide(String, String, String, ToolApprovalService.Verdict)
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ToolApprovalService.DecisionOutcome decideToolApproval(String userId, String conversationId,
                                                                   String approvalId, ToolApprovalService.Verdict verdict) {
         return toolApprovalService.decide(userId, conversationId, approvalId, verdict);

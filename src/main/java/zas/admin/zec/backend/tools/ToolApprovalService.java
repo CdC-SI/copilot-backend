@@ -145,16 +145,16 @@ public class ToolApprovalService {
         try {
             long remainingMillis = Duration.between(Instant.now(), request.expiresAt()).toMillis();
             if (remainingMillis <= 0) {
-                request.decision().complete(Decision.EXPIRED);
+                complete(request, Decision.EXPIRED);
                 return request.decision().join();
             }
             return request.decision().get(remainingMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            request.decision().complete(Decision.EXPIRED);
+            complete(request, Decision.EXPIRED);
             return request.decision().join();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            request.decision().complete(Decision.CANCELLED);
+            complete(request, Decision.CANCELLED);
             return request.decision().join();
         } catch (ExecutionException e) {
             return Decision.CANCELLED;
@@ -175,8 +175,10 @@ public class ToolApprovalService {
 
     /**
      * Enregistre le verdict de l'utilisateur. {@link Verdict#APPROVE_FOR_CONVERSATION} approuve l'appel et persiste
-     * l'autorisation avant de libérer l'appel, pour que les appels suivants du tour n'aient plus à être approuvés ; si
-     * elle ne peut pas être persistée, l'appel reste approuvé et les suivants seront soumis à approbation.
+     * l'autorisation (validée hors transaction) avant de libérer l'appel, pour que les appels suivants du tour n'aient
+     * plus à être approuvés ; si elle ne peut pas être persistée, l'appel reste approuvé et les suivants seront soumis
+     * à approbation. La persistance et la décision se font sous le verrou de la demande, que prennent aussi
+     * l'expiration et l'annulation : une autorisation n'est enregistrée que pour un verdict accepté.
      */
     public DecisionOutcome decide(String userId, String conversationId, String approvalId, Verdict verdict) {
         Pending request = pending.get(approvalId);
@@ -213,8 +215,12 @@ public class ToolApprovalService {
         }
     }
 
-    /** Suppression de la conversation : ses autorisations sont retirées. */
+    /**
+     * Suppression de la conversation : ses demandes en attente sont annulées (après la fin d'un verdict en cours
+     * d'enregistrement), puis ses autorisations retirées ; un verdict ultérieur sur ces demandes est sans effet.
+     */
     public void revokeAll(String userId, String conversationId) {
+        cancelAll(userId, conversationId);
         if (grants != null) {
             grants.deleteAll(userId, conversationId);
         }
@@ -224,6 +230,13 @@ public class ToolApprovalService {
     public void cancelAll(String userId, String conversationId) {
         pending.values().stream()
                 .filter(request -> request.belongsTo(userId, conversationId))
-                .forEach(request -> request.decision().complete(Decision.CANCELLED));
+                .forEach(request -> complete(request, Decision.CANCELLED));
+    }
+
+    /** Transition sous le verrou de la demande : attend la fin d'un verdict en cours d'enregistrement ({@link #decide}). */
+    private static void complete(Pending request, Decision decision) {
+        synchronized (request) {
+            request.decision().complete(decision);
+        }
     }
 }
