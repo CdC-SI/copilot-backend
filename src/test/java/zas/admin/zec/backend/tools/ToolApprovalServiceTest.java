@@ -1,7 +1,11 @@
 package zas.admin.zec.backend.tools;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionSystemException;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 import zas.admin.zec.backend.tools.ToolApprovalService.Decision;
@@ -176,12 +180,14 @@ class ToolApprovalServiceTest {
         assertTrue(approvals.requiresApproval(INSURED, "u1", "c1"));
     }
 
-    @Test
-    void unsavedGrantStillApprovesTheCall() {
+    @ParameterizedTest
+    @ValueSource(classes = {DataAccessResourceFailureException.class, CannotCreateTransactionException.class,
+            TransactionSystemException.class})
+    void unsavedGrantStillApprovesTheCall(Class<? extends RuntimeException> failure) throws Exception {
         var approvals = grantingService(Duration.ofSeconds(5));
         var request = approvals.open("u1", "c1", INSURED);
-        doThrow(new DataAccessResourceFailureException("db down")).when(grants).grant(anyString(), anyString(),
-                anyString(), any());
+        doThrow(failure.getConstructor(String.class).newInstance("db down")).when(grants).grant(anyString(),
+                anyString(), anyString(), any());
 
         assertEquals(DecisionOutcome.RECORDED,
                 approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));

@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 
@@ -209,7 +210,7 @@ public class ToolApprovalService {
         try {
             grants.grant(userId, conversationId, tool, Instant.now());
             log.info("Tool {} autorisé pour la conversation", tool);
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | TransactionException e) {
             log.warn("Autorisation du tool {} pour la conversation non enregistrée ({})", tool,
                     e.getClass().getSimpleName());
         }
