@@ -293,6 +293,57 @@ class RAGChatServiceTest {
         assertEquals("list_insured_documents", names.getLast());
     }
 
+    /**
+     * F9a : l'outil des documents d'un assuré offert, ses règles suivent le prompt système et les NAVS de la question
+     * sont annoncés dans {@code <detected_navs>}, juste avant la question.
+     */
+    @Test
+    void insuredDocumentsToolAddsItsRulesAndAnnouncesTheNavsOfTheQuestion() {
+        ToolCallback mcpTool = mock(ToolCallback.class);
+        when(mcpTool.getToolDefinition()).thenReturn(ToolDefinition.builder().name("list_insured_documents")
+                .description("d").inputSchema("{}").build());
+        when(mcpToolProvider.toolCallbacks("******", "de")).thenReturn(List.of(mcpTool));
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Antwort.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+        String query = "Dokumente von 756.1234.5678.97 und 7569217076980 ?";
+
+        var tokens = service.answer(new Question(query, "de", "", "DETAILED", "COMPLETE", "conv", true, null),
+                        "user-1", HISTORY)
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "de").render("response_format", "COMPLETE").strip()
+                        + "\n\n" + PROMPTS.get(PromptId.INSURED_DOCUMENTS_RULES, "de").render(Map.of()).strip(),
+                text(prompt, MessageType.SYSTEM));
+        assertTrue(text(prompt, MessageType.USER).endsWith("""
+                <detected_navs>
+                - navs="756.1234.5678.97"; status=valid
+                - navs="756.9217.0769.80"; status=invalid
+                </detected_navs>
+
+                """ + query), text(prompt, MessageType.USER));
+        var trace = tokens.stream().filter(TurnTraceToken.class::isInstance)
+                .map(t -> ((TurnTraceToken) t).trace()).reduce((first, last) -> last).orElseThrow();
+        assertEquals(Set.of("agentic-system/de", "insured-documents-rules/de"), trace.prompts().keySet());
+    }
+
+    /** F9a : sans l'outil des documents d'un assuré, ni ses règles ni les NAVS de la question ne sont transmis. */
+    @Test
+    void withoutTheInsuredDocumentsToolTheNavsAreNotAnnounced() {
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        service.answer(new Question("Documents de 756.1234.5678.97 ?", "fr", "", "DETAILED", "COMPLETE", "conv", true,
+                null), "user-1", HISTORY).collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        assertFalse(text(prompt, MessageType.USER).contains("<detected_navs>"));
+        assertFalse(text(prompt, MessageType.SYSTEM).contains("list_insured_documents"));
+    }
+
     @Test
     void forcedWorkspaceDirectiveGoesIntoTheCurrentUserMessageNotTheSystemPrompt() {
         var forcedTokens = answer(question("CSC"), "Réponse.<turn_meta status=\"answer\" used=\"\"/>");

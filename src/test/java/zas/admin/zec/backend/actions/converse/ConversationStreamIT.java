@@ -134,11 +134,13 @@ class ConversationStreamIT {
     }
 
     /**
-     * V1a : outil zia-mcp proposé au LLM avec les tools natifs, appelé avec le jeton Blue et la langue de l'utilisateur,
-     * annoncé (tool_call / tool_result) et journalisé comme un tool natif ; son texte est renvoyé tel quel au LLM.
+     * V1a et F9a : outil zia-mcp proposé au LLM avec ses règles et les NAVS détectés dans la question ; soumis à
+     * approbation, autorisé pour la conversation puis appelé avec le jeton Blue et la langue de l'utilisateur, annoncé
+     * (tool_call / tool_result) et journalisé comme un tool natif. Au tour suivant, l'appel n'est plus soumis à
+     * approbation ; l'autorisation disparaît avec la conversation.
      */
     @Test
-    void mcpToolIsOfferedCalledWithTheUserTokenAndRecorded() throws Exception {
+    void mcpToolIsApprovedForTheConversationCalledWithTheUserTokenAndRecorded() throws Exception {
         String documents = "<insured_documents navs=\"756.1234.5678.97\" total=\"1\" returned=\"1\" truncated=\"false\">";
         ZIA_MCP.onCall(params -> FakeMcpServer.textResult(documents, false));
         LLM.script(out -> out.toolCall("call-1", FakeMcpServer.TOOL_NAME, "{\"navs\":\"756.1234.5678.97\"}")
@@ -147,13 +149,18 @@ class ConversationStreamIT {
                 .text("\n<turn_meta status=\"answer\" used=\"\"/>")
                 .finish("stop"));
 
-        var events = ask("Quels documents pour 756.1234.5678.97 ?", null).readAll();
+        var stream = ask("Quels documents pour 756.1234.5678.97 ?", null);
+        var start = stream.next(ChatStreamEvent.START).data();
+        String conversationId = start.path("conversationId").asText();
+        String messageId = start.path("messageId").asText();
+        var approval = stream.next(ChatStreamEvent.APPROVAL_REQUIRED).data();
+        assertEquals(FakeMcpServer.TOOL_NAME, approval.path("name").asText());
+        assertTrue(approval.path("conversationGrantAllowed").asBoolean(), approval.toString());
+        assertEquals(204, decide(conversationId, approval.path("approvalId").asText(), "APPROVE_FOR_CONVERSATION"));
+        var events = stream.readAll();
         var names = events.stream().map(SseEvent::name).toList();
 
         assertEquals(ChatStreamEvent.DONE, names.getLast(), names.toString());
-        var call = events.get(names.indexOf(ChatStreamEvent.TOOL_CALL)).data();
-        assertEquals(FakeMcpServer.TOOL_NAME, call.path("name").asText());
-        assertEquals("756.1234.5678.97", call.path("arguments").path("navs").asText());
         var result = events.get(names.indexOf(ChatStreamEvent.TOOL_RESULT)).data();
         assertEquals("ok", result.path("status").asText());
 
@@ -162,11 +169,17 @@ class ConversationStreamIT {
         assertEquals("fr", mcpCall.language());
         assertEquals(Map.of("navs", "756.1234.5678.97"), mcpCall.params().get("arguments"));
 
+        var firstRequest = LLM.streamRequests.getFirst();
         boolean offered = false;
-        for (JsonNode tool : LLM.streamRequests.getFirst().path("tools")) {
+        for (JsonNode tool : firstRequest.path("tools")) {
             offered |= FakeMcpServer.TOOL_NAME.equals(tool.path("function").path("name").asText());
         }
-        assertTrue(offered, LLM.streamRequests.getFirst().path("tools").toString());
+        assertTrue(offered, firstRequest.path("tools").toString());
+        var promptMessages = messages(firstRequest);
+        assertTrue(promptMessages.getFirst().path("content").asText().contains("<dossier_assuré>"));
+        assertTrue(promptMessages.getLast().path("content").asText().contains(
+                "<detected_navs>\n- navs=\"756.1234.5678.97\"; status=valid\n</detected_navs>"),
+                promptMessages.getLast().toString());
         String toolMessage = messages(LLM.streamRequests.get(1)).stream()
                 .filter(m -> "tool".equals(m.path("role").asText()))
                 .map(m -> m.path("content").asText())
@@ -174,10 +187,27 @@ class ConversationStreamIT {
         assertTrue(toolMessage.contains("truncated=\\\"false\\\"") || toolMessage.contains("truncated=\"false\""),
                 toolMessage);
 
-        String messageId = events.getFirst().data().path("messageId").asText();
         var savedCall = savedMessage(messageId).toolCalls().get(0);
         assertEquals(FakeMcpServer.TOOL_NAME, savedCall.path("tool").asText());
         assertEquals("ok", savedCall.path("status").asText());
+
+        // Tour suivant : l'outil autorisé pour la conversation est appelé sans nouvelle demande d'approbation.
+        LLM.script(out -> out.toolCall("call-2", FakeMcpServer.TOOL_NAME,
+                "{\"navs\":\"756.1234.5678.97\",\"documentType\":\"décision\"}").finish("tool_calls"));
+        LLM.script(out -> out.text("Une décision.").text("\n<turn_meta status=\"answer\" used=\"\"/>").finish("stop"));
+        var second = ask("Et seulement les décisions ?", conversationId).readAll();
+        var secondNames = second.stream().map(SseEvent::name).toList();
+        assertFalse(secondNames.contains(ChatStreamEvent.APPROVAL_REQUIRED), secondNames.toString());
+        assertEquals("ok", second.get(secondNames.indexOf(ChatStreamEvent.TOOL_RESULT)).data().path("status").asText());
+        assertEquals(2, ZIA_MCP.received("tools/call").size());
+
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "select count(*) from tool_approval_grant where conversation_uuid = ?", Integer.class, conversationId));
+        var deleted = http.send(request("/api/conversations/" + conversationId).DELETE().build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode();
+        assertTrue(deleted >= 200 && deleted < 300, "suppression : " + deleted);
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "select count(*) from tool_approval_grant where conversation_uuid = ?", Integer.class, conversationId));
     }
 
     @Test
@@ -448,6 +478,13 @@ class ConversationStreamIT {
                 .append("Content-Disposition: form-data; name=\"").append(name).append("\"\r\n")
                 .append("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
                 .append(value).append("\r\n");
+    }
+
+    private int decide(String conversationId, String approvalId, String decision) throws Exception {
+        return http.send(request("/api/conversations/" + conversationId + "/approvals/" + approvalId)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"decision\":\"" + decision + "\"}")).build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
     private int stop(String conversationId, String messageId) throws Exception {

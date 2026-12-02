@@ -130,8 +130,9 @@ public class ConversationController {
     /**
      * T1 : décision de l'utilisateur sur un appel de tool annoncé par l'événement {@code approval_required}.
      *
-     * @return 204 si la décision est prise en compte, 404 si la demande est inconnue, déjà tranchée (expirée,
-     * annulée) ou d'un autre utilisateur
+     * @return 204 si la décision est prise en compte, 400 si la décision est absente ou si le tool ne peut pas être
+     * autorisé pour la conversation, 404 si la demande est inconnue, déjà tranchée (expirée, annulée) ou d'un autre
+     * utilisateur
      */
     @PostMapping("/{conversationId}/approvals/{approvalId}")
     public ResponseEntity<Void> decideToolApproval(@PathVariable String conversationId, @PathVariable String approvalId,
@@ -141,10 +142,12 @@ public class ConversationController {
             return ResponseEntity.badRequest().build();
         }
         var userUuid = userService.getUuid(authentication.getName());
-        boolean approved = decision.decision() == ToolApprovalDecision.Decision.APPROVE;
-        return conversationService.decideToolApproval(userUuid, conversationId, approvalId, approved)
-                ? ResponseEntity.noContent().build()
-                : ResponseEntity.notFound().build();
+        return switch (conversationService.decideToolApproval(userUuid, conversationId, approvalId,
+                decision.decision().verdict())) {
+            case RECORDED -> ResponseEntity.noContent().build();
+            case NOT_GRANTABLE -> ResponseEntity.badRequest().build();
+            case UNKNOWN -> ResponseEntity.notFound().build();
+        };
     }
 
     /** T1 : {@code event: <type>} et {@code data: <json>}. */

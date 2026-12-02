@@ -1,8 +1,11 @@
 package zas.admin.zec.backend.tools;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
+import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -15,12 +18,17 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 /**
  * Approbation humaine des appels de tools (T1). Pour un tool listé dans {@code zia.tools.approval.required-tools},
  * l'appel est suspendu ({@link #await}) jusqu'à la décision de l'utilisateur ({@link #decide}), l'expiration du délai
  * ou l'arrêt de la génération ({@link #cancelAll}). Une demande n'est accessible qu'à son propriétaire
  * (utilisateur et conversation).
+ *
+ * <p>F9a : un tool listé dans {@code zia.tools.approval.conversation-grantable-tools} peut être autorisé pour toute la
+ * conversation ({@link Verdict#APPROVE_FOR_CONVERSATION}) ; l'autorisation est persistée et ses appels suivants dans la
+ * conversation ne sont plus soumis à approbation, jusqu'à la suppression de la conversation ({@link #revokeAll}).</p>
  *
  * <p>L'attente bloque le thread d'exécution du tool : Spring AI exécute les tools d'un flux sur
  * {@code Schedulers.boundedElastic()}.</p>
@@ -31,10 +39,26 @@ public class ToolApprovalService {
 
     public enum Decision { APPROVED, REJECTED, EXPIRED, CANCELLED }
 
-    /** Demande en attente, telle qu'annoncée au frontend. */
-    public record PendingApproval(String approvalId, Instant expiresAt) {}
+    /** Verdict de l'utilisateur sur une demande. */
+    public enum Verdict { APPROVE, REJECT, APPROVE_FOR_CONVERSATION }
 
-    private record Pending(String userId, String conversationId, Instant expiresAt,
+    /** Prise en compte d'un verdict. */
+    public enum DecisionOutcome {
+        RECORDED,
+        /** Demande inconnue, déjà tranchée (expirée, annulée) ou d'un autre utilisateur. */
+        UNKNOWN,
+        /** {@link Verdict#APPROVE_FOR_CONVERSATION} pour un tool qui ne peut pas être autorisé pour la conversation. */
+        NOT_GRANTABLE
+    }
+
+    /**
+     * Demande en attente, telle qu'annoncée au frontend.
+     *
+     * @param conversationGrantAllowed le tool peut être autorisé pour toute la conversation
+     */
+    public record PendingApproval(String approvalId, Instant expiresAt, boolean conversationGrantAllowed) {}
+
+    private record Pending(String userId, String conversationId, String tool, Instant expiresAt,
                            CompletableFuture<Decision> decision) {
         boolean belongsTo(String userId, String conversationId) {
             return Objects.equals(this.userId, userId) && Objects.equals(this.conversationId, conversationId);
@@ -42,14 +66,27 @@ public class ToolApprovalService {
     }
 
     private final Set<String> requiredTools;
+    private final Set<String> conversationGrantableTools;
     private final Duration timeout;
+    private final ToolApprovalGrantRepository grants;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
 
+    /** Sans persistance : aucune autorisation pour la conversation. */
     public ToolApprovalService(ToolApprovalProperties properties) {
+        this(properties, null);
+    }
+
+    @Autowired
+    public ToolApprovalService(ToolApprovalProperties properties, ToolApprovalGrantRepository grants) {
         this.requiredTools = Set.copyOf(properties.requiredTools());
+        this.grants = grants;
+        this.conversationGrantableTools = grants == null ? Set.of()
+                : properties.conversationGrantableTools().stream().filter(requiredTools::contains)
+                .collect(Collectors.toUnmodifiableSet());
         this.timeout = properties.timeout();
         if (!requiredTools.isEmpty()) {
-            log.info("Approbation requise pour les tools {} (délai {})", requiredTools, timeout);
+            log.info("Approbation requise pour les tools {} (délai {}), autorisables pour une conversation : {}",
+                    requiredTools, timeout, conversationGrantableTools);
         }
     }
 
@@ -57,12 +94,43 @@ public class ToolApprovalService {
         return requiredTools.contains(tool);
     }
 
+    /**
+     * Un appel du tool dans cette conversation doit-il être approuvé : tool soumis à approbation et non autorisé pour
+     * la conversation. Si l'autorisation ne peut pas être lue, l'approbation est demandée.
+     */
+    public boolean requiresApproval(String tool, String userId, String conversationId) {
+        return requiresApproval(tool) && !isGrantedForConversation(tool, userId, conversationId);
+    }
+
+    public boolean canBeGrantedForConversation(String tool) {
+        return tool != null && conversationGrantableTools.contains(tool);
+    }
+
+    private boolean isGrantedForConversation(String tool, String userId, String conversationId) {
+        if (!canBeGrantedForConversation(tool) || userId == null || conversationId == null) {
+            return false;
+        }
+        try {
+            return grants.exists(userId, conversationId, tool);
+        } catch (DataAccessException e) {
+            log.warn("Lecture de l'autorisation du tool {} pour la conversation impossible ({}) : approbation demandée",
+                    tool, e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     /** Ouvre une demande d'approbation ; la décision est attendue par {@link #await}. */
     public PendingApproval open(String userId, String conversationId) {
+        return open(userId, conversationId, null);
+    }
+
+    /** Ouvre une demande d'approbation pour un appel du tool ; la décision est attendue par {@link #await}. */
+    public PendingApproval open(String userId, String conversationId, String tool) {
         String approvalId = UUID.randomUUID().toString();
         Instant expiresAt = Instant.now().plus(timeout);
-        pending.put(approvalId, new Pending(userId, conversationId, expiresAt, new CompletableFuture<>()));
-        return new PendingApproval(approvalId, expiresAt);
+        pending.put(approvalId, new Pending(userId, conversationId, tool, expiresAt, new CompletableFuture<>()));
+        return new PendingApproval(approvalId, expiresAt,
+                userId != null && conversationId != null && canBeGrantedForConversation(tool));
     }
 
     /**
@@ -101,16 +169,54 @@ public class ToolApprovalService {
      * @return {@code false} si la demande est inconnue, déjà tranchée (expirée, annulée) ou d'un autre utilisateur
      */
     public boolean decide(String userId, String conversationId, String approvalId, boolean approved) {
+        return decide(userId, conversationId, approvalId, approved ? Verdict.APPROVE : Verdict.REJECT)
+                == DecisionOutcome.RECORDED;
+    }
+
+    /**
+     * Enregistre le verdict de l'utilisateur. {@link Verdict#APPROVE_FOR_CONVERSATION} approuve l'appel et persiste
+     * l'autorisation avant de libérer l'appel, pour que les appels suivants du tour n'aient plus à être approuvés ; si
+     * elle ne peut pas être persistée, l'appel reste approuvé et les suivants seront soumis à approbation.
+     */
+    public DecisionOutcome decide(String userId, String conversationId, String approvalId, Verdict verdict) {
         Pending request = pending.get(approvalId);
         if (request == null || !request.belongsTo(userId, conversationId)) {
-            return false;
+            return DecisionOutcome.UNKNOWN;
+        }
+        if (verdict == Verdict.APPROVE_FOR_CONVERSATION
+                && (userId == null || conversationId == null || !canBeGrantedForConversation(request.tool()))) {
+            return DecisionOutcome.NOT_GRANTABLE;
         }
         synchronized (request) {
             if (Instant.now().compareTo(request.expiresAt()) >= 0) {
                 request.decision().complete(Decision.EXPIRED);
-                return false;
+                return DecisionOutcome.UNKNOWN;
             }
-            return request.decision().complete(approved ? Decision.APPROVED : Decision.REJECTED);
+            if (request.decision().isDone()) {
+                return DecisionOutcome.UNKNOWN;
+            }
+            if (verdict == Verdict.APPROVE_FOR_CONVERSATION) {
+                grant(userId, conversationId, request.tool());
+            }
+            return request.decision().complete(verdict == Verdict.REJECT ? Decision.REJECTED : Decision.APPROVED)
+                    ? DecisionOutcome.RECORDED : DecisionOutcome.UNKNOWN;
+        }
+    }
+
+    private void grant(String userId, String conversationId, String tool) {
+        try {
+            grants.grant(userId, conversationId, tool, Instant.now());
+            log.info("Tool {} autorisé pour la conversation", tool);
+        } catch (DataAccessException e) {
+            log.warn("Autorisation du tool {} pour la conversation non enregistrée ({})", tool,
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    /** Suppression de la conversation : ses autorisations sont retirées. */
+    public void revokeAll(String userId, String conversationId) {
+        if (grants != null) {
+            grants.deleteAll(userId, conversationId);
         }
     }
 

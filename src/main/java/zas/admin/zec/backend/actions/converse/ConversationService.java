@@ -153,6 +153,7 @@ public class ConversationService {
         conversationRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationTitleRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationMemory.forget(userId, conversationId);
+        toolApprovalService.revokeAll(userId, conversationId);
     }
 
     public void renameConversation(String userId, String conversationId, String newTitle) {
@@ -343,10 +344,11 @@ public class ConversationService {
     /**
      * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation.
      *
-     * @return {@code false} si la demande est inconnue, déjà tranchée (expirée, annulée) ou d'un autre utilisateur
+     * @see ToolApprovalService#decide(String, String, String, ToolApprovalService.Verdict)
      */
-    public boolean decideToolApproval(String userId, String conversationId, String approvalId, boolean approved) {
-        return toolApprovalService.decide(userId, conversationId, approvalId, approved);
+    public ToolApprovalService.DecisionOutcome decideToolApproval(String userId, String conversationId,
+                                                                  String approvalId, ToolApprovalService.Verdict verdict) {
+        return toolApprovalService.decide(userId, conversationId, approvalId, verdict);
     }
 
     /**

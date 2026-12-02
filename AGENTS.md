@@ -78,6 +78,15 @@ basé sur Spring AI, avec une boucle agentique (le LLM appelle des tools `@Tool`
   du tour (WARN), nouvel essai après `retry-delay` ; appel en échec ou résultat `isError` : `ToolExecutionException` dont
   le message lisible est rendu au LLM. Un nouvel outil côté serveur n'est proposé qu'après ajout à la liste blanche.
   Tests : `FakeMcpServer` (serveur MCP JSON-RPC embarqué, journalise les en-têtes).
+- **Documents d'un assuré** (F9a) : quand `list_insured_documents` est offert au tour, `RAGChatService` ajoute le prompt
+  `insured-documents-rules` après `agentic-system` (stable par configuration) et préfixe la question du bloc
+  `<detected_navs>` (`NavsDetector` : NAVS 756 compacts ou groupés, clé EAN-13, `status=valid|invalid`, dédoublonnés,
+  10 au plus). L'agent décide seul d'appeler l'outil ; aucun NAVS n'est journalisé hors des arguments du tool.
+- **Approbation pour la conversation** (F9a) : les tools de `zia.tools.approval.conversation-grantable-tools` (parmi
+  `required-tools` ; défaut `list_insured_documents`, jamais un tool qui agit) peuvent être autorisés pour toute la
+  conversation : `approval_required.conversationGrantAllowed`, décision `APPROVE_FOR_CONVERSATION` (400 si le tool ne
+  s'y prête pas), autorisation persistée (`tool_approval_grant`) avant de libérer l'appel et supprimée avec la
+  conversation. Autorisation illisible : l'approbation est redemandée.
 - **Citations** (F2a) : tout extrait lu avec son contenu reçoit une référence courte par tour (`ref` de `<document>` /
   `<attachment>`, via `ToolContextKeys.citationRef` et `CitationRefs`) ; l'agent écrit `[ref]`, `CitationStreamFilter`
   le remplace par `[^n]` (numéro affiché, ordre de première citation, partagé par les extraits d'une même source) et

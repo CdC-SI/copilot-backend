@@ -7,6 +7,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import reactor.core.publisher.Sinks;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
+import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 import zas.admin.zec.backend.rag.ToolCallRecord;
 import zas.admin.zec.backend.rag.token.ApprovalRequiredToken;
 import zas.admin.zec.backend.rag.token.Token;
@@ -14,9 +15,12 @@ import zas.admin.zec.backend.rag.token.ToolCallToken;
 import zas.admin.zec.backend.rag.token.ToolResultToken;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -311,5 +315,68 @@ class ToolCallRecorderTest {
 
         assertEquals(ToolCallRecorder.NOT_APPROVED_RESULT, attachment.call("{}", contextWithSink(USER, null)));
         assertEquals(ToolCallRecord.STATUS_CANCELLED, approvalRecorder.calls().getFirst().status());
+    }
+
+    /** Autorisations pour la conversation (F9a), en mémoire. */
+    private static final class InMemoryGrants extends ToolApprovalGrantRepository {
+
+        private final Set<String> granted = ConcurrentHashMap.newKeySet();
+
+        InMemoryGrants() {
+            super(null);
+        }
+
+        @Override
+        public boolean exists(String userId, String conversationId, String tool) {
+            return granted.contains(userId + "|" + conversationId + "|" + tool);
+        }
+
+        @Override
+        public void grant(String userId, String conversationId, String tool, Instant grantedAt) {
+            granted.add(userId + "|" + conversationId + "|" + tool);
+        }
+
+        @Override
+        public void deleteAll(String userId, String conversationId) {
+            granted.removeIf(key -> key.startsWith(userId + "|" + conversationId + "|"));
+        }
+    }
+
+    @Test
+    void approvalForTheConversationLetsTheNextCallsRunWithoutAskingAgain() throws Exception {
+        var approvals = new ToolApprovalService(new ToolApprovalProperties(
+                List.of("list_insured_documents", "get_attachment_content"), Duration.ofSeconds(5),
+                List.of("list_insured_documents")), new InMemoryGrants());
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var callbacks = approvalRecorder.wrap(tool("list_insured_documents", (in, ctx) -> "documents"),
+                tool("get_attachment_content", (in, ctx) -> "contenu"));
+        var documents = callbacks[0];
+        var attachment = callbacks[1];
+        var ctx = contextWithSink(USER, CONVERSATION);
+
+        var first = CompletableFuture.supplyAsync(() -> documents.call("{\"navs\":\"756.1234.5678.97\"}", ctx));
+        var request = nextApprovalRequest();
+        assertTrue(request.conversationGrantAllowed());
+        assertEquals(ToolApprovalService.DecisionOutcome.RECORDED, approvals.decide(USER, CONVERSATION,
+                request.approvalId(), ToolApprovalService.Verdict.APPROVE_FOR_CONVERSATION));
+        assertEquals("documents", first.get(5, TimeUnit.SECONDS));
+
+        emitted.clear();
+        assertEquals("documents", documents.call("{}", ctx));
+        assertTrue(emitted.stream().noneMatch(ApprovalRequiredToken.class::isInstance), "autorisé pour la conversation");
+
+        var otherConversation = CompletableFuture.supplyAsync(() -> documents.call("{}",
+                contextWithSink(USER, "autre-conversation")));
+        assertTrue(nextApprovalRequest().conversationGrantAllowed());
+        approvals.cancelAll(USER, "autre-conversation");
+        assertEquals(ToolCallRecorder.NOT_APPROVED_RESULT, otherConversation.get(5, TimeUnit.SECONDS));
+
+        var other = CompletableFuture.supplyAsync(() -> attachment.call("{}", ctx));
+        var attachmentRequest = nextApprovalRequest();
+        assertFalse(attachmentRequest.conversationGrantAllowed(), "tool non autorisable pour la conversation");
+        assertEquals(ToolApprovalService.DecisionOutcome.NOT_GRANTABLE, approvals.decide(USER, CONVERSATION,
+                attachmentRequest.approvalId(), ToolApprovalService.Verdict.APPROVE_FOR_CONVERSATION));
+        approvals.decide(USER, CONVERSATION, attachmentRequest.approvalId(), true);
+        assertEquals("contenu", other.get(5, TimeUnit.SECONDS));
     }
 }

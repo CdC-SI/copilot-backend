@@ -10,18 +10,30 @@ import java.util.List;
 /**
  * Approbation humaine des appels de tools (T1).
  *
- * @param requiredTools noms des tools dont chaque appel doit être approuvé par l'utilisateur (aucun par défaut)
- * @param timeout       délai d'attente de la décision ; au-delà, l'appel est refusé d'office. Doit rester nettement
- *                      inférieur à {@code spring.mvc.async.request-timeout}, qui borne toute la réponse en streaming ;
- *                      la connexion reste ouverte pendant l'attente grâce au heartbeat
- *                      ({@link ConversationStreamProperties#heartbeatInterval()}).
+ * @param requiredTools              noms des tools dont chaque appel doit être approuvé par l'utilisateur
+ * @param timeout                    délai d'attente de la décision ; au-delà, l'appel est refusé d'office. Doit rester
+ *                                   nettement inférieur à {@code spring.mvc.async.request-timeout}, qui borne toute la
+ *                                   réponse en streaming ; la connexion reste ouverte pendant l'attente grâce au
+ *                                   heartbeat ({@link ConversationStreamProperties#heartbeatInterval()}).
+ * @param conversationGrantableTools tools soumis à approbation que l'utilisateur peut autoriser pour toute une
+ *                                   conversation (F9a) ; jamais un tool qui agit (écriture, envoi)
  */
 @Validated
 @ConfigurationProperties(prefix = "zia.tools.approval")
-public record ToolApprovalProperties(List<String> requiredTools, @NotNull Duration timeout) {
+public record ToolApprovalProperties(List<String> requiredTools, @NotNull Duration timeout,
+                                     List<String> conversationGrantableTools) {
 
     public ToolApprovalProperties {
-        requiredTools = requiredTools == null ? List.of()
-                : requiredTools.stream().map(String::strip).filter(name -> !name.isEmpty()).toList();
+        requiredTools = names(requiredTools);
+        conversationGrantableTools = names(conversationGrantableTools);
+    }
+
+    public ToolApprovalProperties(List<String> requiredTools, Duration timeout) {
+        this(requiredTools, timeout, List.of());
+    }
+
+    private static List<String> names(List<String> names) {
+        return names == null ? List.of()
+                : names.stream().map(String::strip).filter(name -> !name.isEmpty()).toList();
     }
 }

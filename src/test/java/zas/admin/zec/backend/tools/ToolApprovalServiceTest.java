@@ -1,13 +1,23 @@
 package zas.admin.zec.backend.tools;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
+import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 import zas.admin.zec.backend.tools.ToolApprovalService.Decision;
+import zas.admin.zec.backend.tools.ToolApprovalService.DecisionOutcome;
+import zas.admin.zec.backend.tools.ToolApprovalService.Verdict;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
 
 /** Cycle de vie d'une demande d'approbation (T1) : décision, expiration, annulation, interruption. */
 class ToolApprovalServiceTest {
@@ -98,5 +108,136 @@ class ToolApprovalServiceTest {
         assertTrue(approvals.decide("u1", "c2", otherConversation.approvalId(), true));
         assertTrue(approvals.decide("u2", "c1", otherUser.approvalId(), true));
         assertEquals(Decision.APPROVED, approvals.await(otherConversation.approvalId()));
+    }
+
+    private static final String INSURED = "list_insured_documents";
+    private static final String ATTACHMENT = "get_attachment_content";
+
+    private final ToolApprovalGrantRepository grants = mock(ToolApprovalGrantRepository.class);
+
+    private ToolApprovalService grantingService(Duration timeout) {
+        return new ToolApprovalService(new ToolApprovalProperties(List.of(INSURED, ATTACHMENT), timeout,
+                List.of(" " + INSURED + " ", "other_tool")), grants);
+    }
+
+    @Test
+    void onlyGrantableToolsRequiringApprovalCanBeGrantedForTheConversation() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+
+        assertTrue(approvals.canBeGrantedForConversation(INSURED));
+        assertFalse(approvals.canBeGrantedForConversation(ATTACHMENT));
+        assertFalse(approvals.canBeGrantedForConversation("other_tool"), "non soumis à approbation");
+        assertFalse(approvals.canBeGrantedForConversation(null));
+        assertFalse(new ToolApprovalService(new ToolApprovalProperties(List.of(INSURED), Duration.ofSeconds(5),
+                List.of(INSURED))).canBeGrantedForConversation(INSURED), "sans persistance");
+        assertTrue(approvals.open("u1", "c1", INSURED).conversationGrantAllowed());
+        assertFalse(approvals.open("u1", "c1", ATTACHMENT).conversationGrantAllowed());
+        assertFalse(approvals.open("u1", "c1").conversationGrantAllowed());
+    }
+
+    @Test
+    void approvalForTheConversationIsPersistedBeforeTheCallIsReleased() throws Exception {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        var request = approvals.open("u1", "c1", INSURED);
+        var waiting = CompletableFuture.supplyAsync(() -> approvals.await(request.approvalId()));
+        var releasedBeforeTheGrant = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            releasedBeforeTheGrant.set(waiting.isDone());
+            return null;
+        }).when(grants).grant(anyString(), anyString(), anyString(), any());
+
+        assertEquals(DecisionOutcome.RECORDED,
+                approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+
+        verify(grants).grant(eq("u1"), eq("c1"), eq(INSURED), any());
+        assertFalse(releasedBeforeTheGrant.get());
+        assertEquals(Decision.APPROVED, waiting.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void grantedToolNoLongerRequiresApprovalInThisConversation() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        when(grants.exists("u1", "c1", INSURED)).thenReturn(true);
+
+        assertFalse(approvals.requiresApproval(INSURED, "u1", "c1"));
+        assertTrue(approvals.requiresApproval(INSURED, "u1", "c2"));
+        assertTrue(approvals.requiresApproval(INSURED, null, "c1"));
+        assertTrue(approvals.requiresApproval(ATTACHMENT, "u1", "c1"), "tool non autorisable : grant ignoré");
+        assertFalse(approvals.requiresApproval("search", "u1", "c1"));
+        verify(grants, never()).exists(anyString(), anyString(), eq(ATTACHMENT));
+    }
+
+    @Test
+    void unreadableGrantFallsBackToAskingForApproval() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        when(grants.exists("u1", "c1", INSURED)).thenThrow(new DataAccessResourceFailureException("db down"));
+
+        assertTrue(approvals.requiresApproval(INSURED, "u1", "c1"));
+    }
+
+    @Test
+    void unsavedGrantStillApprovesTheCall() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        var request = approvals.open("u1", "c1", INSURED);
+        doThrow(new DataAccessResourceFailureException("db down")).when(grants).grant(anyString(), anyString(),
+                anyString(), any());
+
+        assertEquals(DecisionOutcome.RECORDED,
+                approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        assertEquals(Decision.APPROVED, approvals.await(request.approvalId()));
+    }
+
+    @Test
+    void toolThatCannotBeGrantedIsRejectedWithoutDecidingTheRequest() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        var request = approvals.open("u1", "c1", ATTACHMENT);
+
+        assertEquals(DecisionOutcome.NOT_GRANTABLE,
+                approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        assertEquals(DecisionOutcome.UNKNOWN,
+                approvals.decide("u2", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        assertEquals(DecisionOutcome.RECORDED, approvals.decide("u1", "c1", request.approvalId(), Verdict.REJECT));
+        verifyNoInteractions(grants);
+    }
+
+    @Test
+    void grantIsNotPersistedForAnExpiredOrAlreadyDecidedRequest() throws InterruptedException {
+        var approvals = grantingService(Duration.ofMillis(1));
+        var expired = approvals.open("u1", "c1", INSURED);
+        Thread.sleep(20);
+        assertEquals(DecisionOutcome.UNKNOWN,
+                approvals.decide("u1", "c1", expired.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+
+        var cancelled = grantingService(Duration.ofSeconds(5));
+        var request = cancelled.open("u1", "c1", INSURED);
+        cancelled.cancelAll("u1", "c1");
+        assertEquals(DecisionOutcome.UNKNOWN,
+                cancelled.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+
+        verify(grants, never()).grant(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void conversationGrantNeedsAKnownUserAndConversation() {
+        var approvals = grantingService(Duration.ofSeconds(5));
+        var withoutUser = approvals.open(null, "c1", INSURED);
+        var withoutConversation = approvals.open("u1", null, INSURED);
+
+        assertTrue(approvals.requiresApproval(INSURED, "u1", null));
+        assertFalse(withoutUser.conversationGrantAllowed());
+        assertFalse(withoutConversation.conversationGrantAllowed());
+        assertEquals(DecisionOutcome.NOT_GRANTABLE,
+                approvals.decide(null, "c1", withoutUser.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        assertEquals(DecisionOutcome.NOT_GRANTABLE,
+                approvals.decide("u1", null, withoutConversation.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
+        verifyNoInteractions(grants);
+    }
+
+    @Test
+    void revokeAllDeletesTheGrantsOfTheConversation() {
+        grantingService(Duration.ofSeconds(5)).revokeAll("u1", "c1");
+        service(Duration.ofSeconds(5)).revokeAll("u1", "c1");
+
+        verify(grants).deleteAll("u1", "c1");
     }
 }
