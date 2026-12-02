@@ -133,6 +133,18 @@ class McpToolProviderTest {
     }
 
     @Test
+    void retryDelay_startsWhenTheDiscoveryFails() {
+        server.failWith(503).onRequest(() -> clock.advance(Duration.ofSeconds(40)));
+
+        assertThat(provider.toolCallbacks(TOKEN, "fr")).isEmpty();
+        int attempts = server.received().size();
+        server.onRequest(() -> {});
+        clock.advance(Duration.ofSeconds(20));
+        assertThat(provider.toolCallbacks(TOKEN, "fr")).isEmpty();
+        assertThat(server.received()).hasSize(attempts);
+    }
+
+    @Test
     void failingToolList_discardsTheInitializedClient() {
         onlyTool();
         clock.advance(Duration.ofMinutes(6));
@@ -263,7 +275,7 @@ class McpToolProviderTest {
 
     private static final class MutableClock extends Clock {
 
-        private Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        private volatile Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
         void advance(Duration duration) {
             now = now.plus(duration);

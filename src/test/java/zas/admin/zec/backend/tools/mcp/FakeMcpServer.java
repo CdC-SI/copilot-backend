@@ -37,6 +37,7 @@ public final class FakeMcpServer implements AutoCloseable {
     private volatile List<Map<String, Object>> tools = List.of(tool(TOOL_NAME), tool("other_tool"));
     private volatile int pageSize = Integer.MAX_VALUE;
     private volatile int failureStatus;
+    private volatile Runnable onRequest = () -> {};
     private volatile Function<Map<String, Object>, Map<String, Object>> callHandler =
             params -> textResult("<insured_documents/>", false);
 
@@ -84,6 +85,12 @@ public final class FakeMcpServer implements AutoCloseable {
         return this;
     }
 
+    /** Action exécutée à la réception de chaque requête (ex. simuler sa durée en avançant une horloge). */
+    public FakeMcpServer onRequest(Runnable action) {
+        this.onRequest = action;
+        return this;
+    }
+
     /** Résultat de {@code tools/call} (reçoit les paramètres ; {@code null} : erreur JSON-RPC). */
     public FakeMcpServer onCall(Function<Map<String, Object>, Map<String, Object>> handler) {
         this.callHandler = handler;
@@ -117,6 +124,7 @@ public final class FakeMcpServer implements AutoCloseable {
             var headers = exchange.getRequestHeaders();
             received.add(new Received(method, params, headers.getFirst("Blue"), headers.getFirst("Accept-Language"),
                     headers.getFirst("X-Correlation-Id")));
+            onRequest.run();
             if (failureStatus > 0) {
                 exchange.sendResponseHeaders(failureStatus, -1);
                 return;

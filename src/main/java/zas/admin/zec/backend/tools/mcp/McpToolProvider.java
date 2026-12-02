@@ -108,7 +108,8 @@ public class McpToolProvider implements DisposableBean {
             if (client != null) {
                 discardClient(client);
             }
-            retryAt = now.plus(properties.retryDelay());
+            // Délai compté depuis l'échec : une découverte qui expire après le timeout ne doit pas être relancée aussitôt.
+            retryAt = clock.instant().plus(properties.retryDelay());
             return List.of();
         }
     }

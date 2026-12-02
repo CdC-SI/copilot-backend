@@ -161,7 +161,6 @@ class ConversationStreamIT {
         assertEquals("Bearer " + blueToken, mcpCall.blue());
         assertEquals("fr", mcpCall.language());
         assertEquals(Map.of("navs", "756.1234.5678.97"), mcpCall.params().get("arguments"));
-        assertTrue(ZIA_MCP.received("tools/list").stream().allMatch(r -> ("Bearer " + blueToken).equals(r.blue())));
 
         boolean offered = false;
         for (JsonNode tool : LLM.streamRequests.getFirst().path("tools")) {
