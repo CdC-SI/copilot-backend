@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
 import zas.admin.zec.backend.config.ChatClientConfig;
 import zas.admin.zec.backend.config.properties.DocumentToolProperties;
 import zas.admin.zec.backend.config.security.UserToken;
@@ -39,6 +40,7 @@ import zas.admin.zec.backend.tools.ToolApprovalService;
 import zas.admin.zec.backend.tools.ToolCallRecorder;
 import zas.admin.zec.backend.tools.ToolContextKeys;
 import zas.admin.zec.backend.tools.WorkspaceInferenceMonitoringService;
+import zas.admin.zec.backend.tools.mcp.McpToolProvider;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -87,7 +89,8 @@ public class RAGChatService extends AbstractChatService {
     private final PromptRegistry promptRegistry;
     private final ConversationMemory conversationMemory;
     private final ToolApprovalService toolApprovalService;
-
+    /** Outils du serveur MCP zia-mcp (V1a), ajoutés à chaque tour aux tools natifs s'il est joignable. */
+    private final McpToolProvider mcpToolProvider;
     public RAGChatService(@Qualifier(ChatClientConfig.INTERNAL_CHAT_CLIENT_BUILDER) ChatClient.Builder chatClientBuilder,
                           RAGTool ragTool,
                           DocumentTool documentTool,
@@ -97,9 +100,11 @@ public class RAGChatService extends AbstractChatService {
                           AttachmentRepository attachmentRepository,
                           ToolApprovalService toolApprovalService,
                           PromptRegistry promptRegistry,
-                          ConversationMemory conversationMemory) {
+                          ConversationMemory conversationMemory,
+                          McpToolProvider mcpToolProvider) {
         this.internalChatClient = chatClientBuilder.build();
         this.toolCallbacks = ToolCallbacks.from(ragTool, attachmentTool, documentTool);
+        this.mcpToolProvider = mcpToolProvider;
         this.workspaceInferenceMonitoringService = workspaceInferenceMonitoringService;
         this.documentToolProperties = documentToolProperties;
         this.attachmentRepository = attachmentRepository;
@@ -121,13 +126,20 @@ public class RAGChatService extends AbstractChatService {
     @Override
     public Flux<Token> answer(Question question, String userId, List<Message> conversationHistory,
                               AtomicReference<ToolCallRecorder> recorderReference) {
-        // Jeton Blue de l'utilisateur (T2), posé par le contrôleur dans le contexte Reactor du flux.
-        return Flux.deferContextual(reactorContext -> answer(question, userId, conversationHistory, recorderReference,
-                reactorContext.getOrDefault(UserToken.CONTEXT_KEY, null)));
+        // Jeton Blue de l'utilisateur (T2), posé par le contrôleur dans le contexte Reactor du flux. Les outils zia-mcp
+        // (V1a) sont découverts avec ce jeton, hors des threads non bloquants (requête HTTP à l'expiration du cache).
+        return Flux.deferContextual(reactorContext -> {
+            String userToken = reactorContext.getOrDefault(UserToken.CONTEXT_KEY, null);
+            return Mono.fromCallable(() -> mcpToolProvider.toolCallbacks(userToken, question.language()))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .flatMapMany(mcpToolCallbacks -> answer(question, userId, conversationHistory, recorderReference,
+                            userToken, mcpToolCallbacks));
+        });
     }
 
     private Flux<Token> answer(Question question, String userId, List<Message> conversationHistory,
-                               AtomicReference<ToolCallRecorder> recorderReference, String userToken) {
+                               AtomicReference<ToolCallRecorder> recorderReference, String userToken,
+                               List<ToolCallback> mcpToolCallbacks) {
         // Liste partagée (thread-safe) que le tool alimentera lors d'un éventuel appel.
         List<Document> retrievedDocuments = new CopyOnWriteArrayList<>();
 
@@ -188,7 +200,7 @@ public class RAGChatService extends AbstractChatService {
                 .system(agenticSystemPrompt(question, toolContext))
                 .messages(conversationMemory.window(userId, question.conversationId(), conversationHistory,
                         toPromptMessages(conversationHistory), promptVersions))
-                .toolCallbacks(toolCallRecorder.wrap(toolCallbacks))
+                .toolCallbacks(toolCallRecorder.wrap(turnToolCallbacks(mcpToolCallbacks)))
                 .toolContext(toolContext)
                 .user(currentUserMessage(question, userId, conversationHistory, workspaceProvided, toolContext))
                 .stream()
@@ -285,6 +297,23 @@ public class RAGChatService extends AbstractChatService {
         String message = withContextBlock(directive, question.query());
         message = withContextBlock(ConversationAttachmentsRenderer.render(conversationAttachments(question, userId)), message);
         return withContextBlock(retrievedSourcesForCurrentTurn(conversationHistory), message);
+    }
+
+    /** Tools natifs puis outils zia-mcp du tour (un outil MCP homonyme d'un tool natif est ignoré). */
+    private ToolCallback[] turnToolCallbacks(List<ToolCallback> mcpToolCallbacks) {
+        if (mcpToolCallbacks.isEmpty()) {
+            return toolCallbacks;
+        }
+        List<ToolCallback> callbacks = new ArrayList<>(List.of(toolCallbacks));
+        for (ToolCallback mcpCallback : mcpToolCallbacks) {
+            String name = mcpCallback.getToolDefinition().name();
+            if (callbacks.stream().anyMatch(callback -> callback.getToolDefinition().name().equals(name))) {
+                log.warn("Outil zia-mcp {} ignoré : un tool natif porte déjà ce nom", name);
+            } else {
+                callbacks.add(mcpCallback);
+            }
+        }
+        return callbacks.toArray(ToolCallback[]::new);
     }
 
     private String agenticSystemPrompt(Question question, Map<String, Object> toolContext) {

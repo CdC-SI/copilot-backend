@@ -27,6 +27,7 @@
         <jweb-security-events.version>3.1.0</jweb-security-events.version>
         <jweb.version>2.2.0</jweb.version>
         <resilience4j.version>2.2.0</resilience4j.version>
+        <mcp-sdk.version>2.2.0</mcp-sdk.version>
         <jacoco.version>0.8.15</jacoco.version>
         <!-- Seuils de couverture (cliquet, voir jacoco-maven-plugin). -->
         <jacoco.minimum.line>0.95</jacoco.minimum.line>
@@ -154,6 +155,17 @@
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-pdf-document-reader</artifactId>
+        </dependency>
+        <!-- V1a : client MCP (Streamable HTTP) vers zia-mcp, même SDK que le serveur ; JSON via Jackson 3 -->
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp-core</artifactId>
+            <version>${mcp-sdk.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp-json-jackson3</artifactId>
+            <version>${mcp-sdk.version}</version>
         </dependency>
         <!-- B4 : circuit breaker des appels LLM (modules core, sans starter Spring Boot) -->
         <dependency>
@@ -559,6 +571,24 @@
                                             <counter>BRANCH</counter>
                                             <value>COVEREDRATIO</value>
                                             <minimum>0.81</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                                <rule>
+                                    <element>PACKAGE</element>
+                                    <includes>
+                                        <include>zas.admin.zec.backend.tools.mcp</include>
+                                    </includes>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.97</minimum>
+                                        </limit>
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.90</minimum>
                                         </limit>
                                     </limits>
                                 </rule>

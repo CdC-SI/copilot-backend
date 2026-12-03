@@ -21,6 +21,7 @@ import tools.jackson.databind.node.ObjectNode;
 import zas.admin.zec.backend.LocalConfig;
 import zas.admin.zec.backend.rag.ChatStatus;
 import zas.admin.zec.backend.tools.RAGTool;
+import zas.admin.zec.backend.tools.mcp.FakeMcpServer;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -91,6 +92,7 @@ class ConversationStreamIT {
     private static final KeyPair BLUE_KEYS = rsaKeyPair();
     private static final LlmStub LLM = new LlmStub();
     private static final ZiaRagStub ZIA_RAG = new ZiaRagStub();
+    private static final FakeMcpServer ZIA_MCP = FakeMcpServer.start();
 
     @Autowired
     private Environment environment;
@@ -109,6 +111,8 @@ class ConversationStreamIT {
         registry.add("spring.ai.chat.internal.vision-base-url", LLM::baseUrl);
         registry.add("spring.ai.chat.internal.embedding-base-url", LLM::baseUrl);
         registry.add("rag.zia-rag.base-url", ZIA_RAG::baseUrl);
+        registry.add("zia.mcp.enabled", () -> "true");
+        registry.add("zia.mcp.base-url", ZIA_MCP::baseUrl);
     }
 
     @BeforeEach
@@ -126,6 +130,54 @@ class ConversationStreamIT {
     static void stopStubs() {
         LLM.stop();
         ZIA_RAG.stop();
+        ZIA_MCP.close();
+    }
+
+    /**
+     * V1a : outil zia-mcp proposé au LLM avec les tools natifs, appelé avec le jeton Blue et la langue de l'utilisateur,
+     * annoncé (tool_call / tool_result) et journalisé comme un tool natif ; son texte est renvoyé tel quel au LLM.
+     */
+    @Test
+    void mcpToolIsOfferedCalledWithTheUserTokenAndRecorded() throws Exception {
+        String documents = "<insured_documents navs=\"756.1234.5678.97\" total=\"1\" returned=\"1\" truncated=\"false\">";
+        ZIA_MCP.onCall(params -> FakeMcpServer.textResult(documents, false));
+        LLM.script(out -> out.toolCall("call-1", FakeMcpServer.TOOL_NAME, "{\"navs\":\"756.1234.5678.97\"}")
+                .finish("tool_calls"));
+        LLM.script(out -> out.text("Le dossier contient un document.")
+                .text("\n<turn_meta status=\"answer\" used=\"\"/>")
+                .finish("stop"));
+
+        var events = ask("Quels documents pour 756.1234.5678.97 ?", null).readAll();
+        var names = events.stream().map(SseEvent::name).toList();
+
+        assertEquals(ChatStreamEvent.DONE, names.getLast(), names.toString());
+        var call = events.get(names.indexOf(ChatStreamEvent.TOOL_CALL)).data();
+        assertEquals(FakeMcpServer.TOOL_NAME, call.path("name").asText());
+        assertEquals("756.1234.5678.97", call.path("arguments").path("navs").asText());
+        var result = events.get(names.indexOf(ChatStreamEvent.TOOL_RESULT)).data();
+        assertEquals("ok", result.path("status").asText());
+
+        var mcpCall = ZIA_MCP.received("tools/call").getLast();
+        assertEquals("Bearer " + blueToken, mcpCall.blue());
+        assertEquals("fr", mcpCall.language());
+        assertEquals(Map.of("navs", "756.1234.5678.97"), mcpCall.params().get("arguments"));
+
+        boolean offered = false;
+        for (JsonNode tool : LLM.streamRequests.getFirst().path("tools")) {
+            offered |= FakeMcpServer.TOOL_NAME.equals(tool.path("function").path("name").asText());
+        }
+        assertTrue(offered, LLM.streamRequests.getFirst().path("tools").toString());
+        String toolMessage = messages(LLM.streamRequests.get(1)).stream()
+                .filter(m -> "tool".equals(m.path("role").asText()))
+                .map(m -> m.path("content").asText())
+                .findFirst().orElseThrow();
+        assertTrue(toolMessage.contains("truncated=\\\"false\\\"") || toolMessage.contains("truncated=\"false\""),
+                toolMessage);
+
+        String messageId = events.getFirst().data().path("messageId").asText();
+        var savedCall = savedMessage(messageId).toolCalls().get(0);
+        assertEquals(FakeMcpServer.TOOL_NAME, savedCall.path("tool").asText());
+        assertEquals("ok", savedCall.path("status").asText());
     }
 
     @Test

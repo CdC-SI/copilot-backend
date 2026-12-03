@@ -206,6 +206,19 @@ zia:
       # Inférieur à spring.mvc.async.request-timeout, qui borne toute la réponse en streaming. Peut dépasser le délai
       # d'inactivité de la gateway (30 s) grâce au heartbeat du flux (zia.conversation.stream.heartbeat-interval).
       timeout: ${ZIA_TOOLS_APPROVAL_TIMEOUT:60s}
+  # V1a : client MCP vers zia-mcp (outils métier : dossier assuré, etc.), désactivé par défaut. Injoignable : outils
+  # absents des tours (chat disponible) et nouvel essai après retry-delay.
+  mcp:
+    enabled: ${ZIA_MCP_ENABLED:false}
+    base-url: ${ZIA_MCP_BASE_URL:http://localhost:8089}
+    endpoint: ${ZIA_MCP_ENDPOINT:/zia-mcp/mcp}
+    connect-timeout: ${ZIA_MCP_CONNECT_TIMEOUT:2s}
+    # Au-delà du délai de lecture de la façade Gaime côté zia-mcp (30 s).
+    request-timeout: ${ZIA_MCP_REQUEST_TIMEOUT:40s}
+    tools-cache-ttl: ${ZIA_MCP_TOOLS_CACHE_TTL:5m}
+    retry-delay: ${ZIA_MCP_RETRY_DELAY:30s}
+    # Liste blanche des outils MCP proposés à l'agent, séparés par des virgules.
+    tools: ${ZIA_MCP_TOOLS:list_insured_documents}
   conversation:
     stream:
       # Commentaire SSE envoyé pendant les silences du flux : la gateway coupe une connexion inactive au bout de 30 s.

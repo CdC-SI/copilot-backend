@@ -37,7 +37,8 @@ basé sur Spring AI, avec une boucle agentique (le LLM appelle des tools `@Tool`
 
 - `actions/<cas d'usage>/` : controllers REST + services applicatifs (`converse`, `upload`, `authorize`,
   `api`, `summarize`, `workspace`, `alert`, `rate`…).
-- `tools/` : tools Spring AI (`@Tool`) et services utilitaires (ex. `RAGTool`, `TariffService`, `document/`).
+- `tools/` : tools Spring AI (`@Tool`) et services utilitaires (ex. `RAGTool`, `TariffService`, `document/`) ;
+  `tools/mcp` : client des outils du serveur MCP zia-mcp.
 - `rag/` : pipeline RAG (`remote` : client zia-rag, `token`, `validation`, traces et usage des tours).
 - `config/` (dont `security/`, `properties/`), `persistence/` (`entity/`, `repository/`).
 
@@ -68,6 +69,15 @@ basé sur Spring AI, avec une boucle agentique (le LLM appelle des tools `@Tool`
   CdC) et laisse le LLM répondre directement aux demandes générales ; `Question.ragEnabled` est ignoré (à retirer).
 - **Tools** : toujours passer les callbacks par `ToolCallRecorder.wrap(...)` (journal persisté, événements SSE
   `tool_call`/`tool_result`, approbation `approval_required` des tools listés dans `zia.tools.approval.required-tools`).
+- **Outils MCP** (V1a, `tools/mcp`) : les outils métier du serveur zia-mcp (ex. `list_insured_documents`) sont
+  découverts par `McpToolProvider` (client SDK MCP Streamable HTTP, paresseux ; liste blanche `zia.mcp.tools`, cache
+  `tools-cache-ttl`) et ajoutés à chaque tour aux tools natifs dans `RAGChatService`, donc journalisés, comptés dans le
+  budget et soumis à l'approbation comme eux. `zia.mcp.enabled=false` par défaut (`ZIA_MCP_ENABLED`, `ZIA_MCP_BASE_URL`).
+  Chaque requête MCP (initialisation et liste comprises) porte `Blue` (jeton de l'utilisateur du tour), `Accept-Language`
+  et `X-Correlation-Id` ; aucune donnée du `ToolContext` n'est envoyée dans `_meta`. zia-mcp injoignable : outils absents
+  du tour (WARN), nouvel essai après `retry-delay` ; appel en échec ou résultat `isError` : `ToolExecutionException` dont
+  le message lisible est rendu au LLM. Un nouvel outil côté serveur n'est proposé qu'après ajout à la liste blanche.
+  Tests : `FakeMcpServer` (serveur MCP JSON-RPC embarqué, journalise les en-têtes).
 - **Citations** (F2a) : tout extrait lu avec son contenu reçoit une référence courte par tour (`ref` de `<document>` /
   `<attachment>`, via `ToolContextKeys.citationRef` et `CitationRefs`) ; l'agent écrit `[ref]`, `CitationStreamFilter`
   le remplace par `[^n]` (numéro affiché, ordre de première citation, partagé par les extraits d'une même source) et
