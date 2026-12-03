@@ -200,9 +200,12 @@ zia:
     summary-enabled: ${MEMORY_SUMMARY_ENABLED:true}
   tools:
     approval:
-      # Tools dont chaque appel doit être approuvé par l'utilisateur (T1), séparés par des virgules ; aucun par défaut
-      # (démo : get_attachment_content).
-      required-tools: ${ZIA_TOOLS_APPROVAL_REQUIRED_TOOLS:}
+      # Tools dont chaque appel doit être approuvé par l'utilisateur (T1), séparés par des virgules ; par défaut l'outil
+      # zia-mcp des documents d'un assuré (F9a ; démo : ajouter get_attachment_content).
+      required-tools: ${ZIA_TOOLS_APPROVAL_REQUIRED_TOOLS:list_insured_documents}
+      # Parmi eux, ceux que l'utilisateur peut autoriser pour toute une conversation (F9a), autorisation persistée et
+      # supprimée avec la conversation. Jamais un tool qui agit (écriture, envoi).
+      conversation-grantable-tools: ${ZIA_TOOLS_APPROVAL_CONVERSATION_GRANTABLE_TOOLS:list_insured_documents}
       # Inférieur à spring.mvc.async.request-timeout, qui borne toute la réponse en streaming. Peut dépasser le délai
       # d'inactivité de la gateway (30 s) grâce au heartbeat du flux (zia.conversation.stream.heartbeat-interval).
       timeout: ${ZIA_TOOLS_APPROVAL_TIMEOUT:60s}

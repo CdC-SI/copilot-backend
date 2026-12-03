@@ -15,6 +15,8 @@ import zas.admin.zec.backend.config.ExceptionsHandler;
 import zas.admin.zec.backend.config.properties.ConversationStreamProperties;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.tools.SecurityLogging;
+import zas.admin.zec.backend.tools.ToolApprovalService.DecisionOutcome;
+import zas.admin.zec.backend.tools.ToolApprovalService.Verdict;
 
 import java.time.Duration;
 
@@ -68,7 +70,8 @@ class ConversationControllerGenerationTest {
     @Test
     @DisplayName("T1 : approbation d'un appel de tool : 204")
     void approval_approved() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", true)).thenReturn(true);
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE))
+                .thenReturn(DecisionOutcome.RECORDED);
 
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
@@ -78,7 +81,8 @@ class ConversationControllerGenerationTest {
     @Test
     @DisplayName("T1 : refus d'un appel de tool : 204")
     void approval_rejected() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", false)).thenReturn(true);
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.REJECT))
+                .thenReturn(DecisionOutcome.RECORDED);
 
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"REJECT\"}"))
@@ -86,8 +90,32 @@ class ConversationControllerGenerationTest {
     }
 
     @Test
+    @DisplayName("F9a : autorisation pour la conversation : 204")
+    void approval_approvedForTheConversation() throws Exception {
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE_FOR_CONVERSATION))
+                .thenReturn(DecisionOutcome.RECORDED);
+
+        mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE_FOR_CONVERSATION\"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    @DisplayName("F9a : autorisation pour la conversation d'un tool qui ne s'y prête pas : 400")
+    void approval_notGrantableForTheConversation() throws Exception {
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE_FOR_CONVERSATION))
+                .thenReturn(DecisionOutcome.NOT_GRANTABLE);
+
+        mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE_FOR_CONVERSATION\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("T1 : demande inconnue, tranchée ou d'un autre utilisateur : 404")
     void approval_unknown() throws Exception {
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE))
+                .thenReturn(DecisionOutcome.UNKNOWN);
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
                 .andExpect(status().isNotFound());

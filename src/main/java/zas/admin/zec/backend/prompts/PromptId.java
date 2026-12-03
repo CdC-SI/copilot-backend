@@ -10,6 +10,8 @@ public enum PromptId {
 
     /** Prompt système de l'agent unique ({@code RAGChatService}). */
     AGENTIC_SYSTEM("agentic-system", "response_format"),
+    /** Règles de l'outil zia-mcp {@code list_insured_documents}, ajoutées au prompt système quand il est offert (F9a). */
+    INSURED_DOCUMENTS_RULES("insured-documents-rules"),
     /** Consigne de recherche obligatoire lorsque l'utilisateur a choisi le workspace. */
     FORCED_RETRIEVAL_DIRECTIVE("forced-retrieval-directive", "workspace"),
     /** Classification de la question parmi les workspaces ({@code RAGTool}). */

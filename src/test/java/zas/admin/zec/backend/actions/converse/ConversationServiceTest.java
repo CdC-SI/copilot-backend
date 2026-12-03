@@ -33,6 +33,7 @@ import zas.admin.zec.backend.persistence.entity.MessageEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
+import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 import zas.admin.zec.backend.prompts.PromptRegistry;
 import zas.admin.zec.backend.tools.ToolApprovalService;
 
@@ -72,6 +73,8 @@ class ConversationServiceTest {
     private ConversationMemory memory;
     @Mock
     private ChatModel chatModel;
+    @Mock
+    private ToolApprovalGrantRepository approvalGrants;
 
     private ConversationService service;
 
@@ -83,7 +86,7 @@ class ConversationServiceTest {
                 workspaceService, eventPublisher, new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 10,
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
-                new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
+                new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1)), approvalGrants),
                 new PromptRegistry(), memory);
     }
 
@@ -129,7 +132,7 @@ class ConversationServiceTest {
     }
 
     @Test
-    @DisplayName("suppression : jobs d'extraction annulés, pièces jointes, messages, titre et résumé supprimés")
+    @DisplayName("suppression : jobs d'extraction annulés, pièces jointes, messages, titre, résumé et autorisations de tools supprimés")
     void delete() {
         when(attachmentRepository.findPendingJobIdsByConversation(USER, CONVERSATION)).thenReturn(List.of("job-1"));
 
@@ -140,6 +143,7 @@ class ConversationServiceTest {
         verify(conversationRepository).deleteByUserIdAndConversationId(USER, CONVERSATION);
         verify(titleRepository).deleteByUserIdAndConversationId(USER, CONVERSATION);
         verify(memory).forget(USER, CONVERSATION);
+        verify(approvalGrants).deleteAll(USER, CONVERSATION);
     }
 
     @Test

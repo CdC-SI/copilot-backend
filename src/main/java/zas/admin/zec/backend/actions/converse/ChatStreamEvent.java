@@ -67,9 +67,12 @@ public record ChatStreamEvent(String type, Object data) {
      */
     public record ToolResult(String id, String name, String status, long durationMs, int documentCount) {}
 
-    /** {@code expiresAt} : instant ISO-8601 (UTC) au-delà duquel l'appel est refusé d'office. */
+    /**
+     * {@code expiresAt} : instant ISO-8601 (UTC) au-delà duquel l'appel est refusé d'office ;
+     * {@code conversationGrantAllowed} : le tool peut être autorisé pour toute la conversation (F9a).
+     */
     public record ApprovalRequired(String id, String approvalId, String name, Map<String, Object> arguments,
-                                   String expiresAt) {}
+                                   String expiresAt, boolean conversationGrantAllowed) {}
 
     public record Done(String messageId, boolean interrupted) {}
 
@@ -114,7 +117,7 @@ public record ChatStreamEvent(String type, Object data) {
 
     public static ChatStreamEvent approvalRequired(ApprovalRequiredToken token) {
         return new ChatStreamEvent(APPROVAL_REQUIRED, new ApprovalRequired(token.callId(), token.approvalId(),
-                token.tool(), token.arguments(), token.expiresAt().toString()));
+                token.tool(), token.arguments(), token.expiresAt().toString(), token.conversationGrantAllowed()));
     }
 
     public static ChatStreamEvent done(String messageId, boolean interrupted) {

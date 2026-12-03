@@ -43,6 +43,7 @@ import zas.admin.zec.backend.tools.WorkspaceInferenceMonitoringService;
 import zas.admin.zec.backend.tools.mcp.McpToolProvider;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -79,6 +80,9 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 @Service
 public class RAGChatService extends AbstractChatService {
+
+    /** Outil zia-mcp des documents du dossier GED d'un assuré (F9a). */
+    static final String INSURED_DOCUMENTS_TOOL = "list_insured_documents";
 
     private final ChatClient internalChatClient;
     /** Callbacks des tools (sans état), créés une fois ; enveloppés à chaque tour par le {@link ToolCallRecorder}. */
@@ -195,14 +199,21 @@ public class RAGChatService extends AbstractChatService {
                     userId, question.conversationId(), question.query(), question.workspace());
         }
 
+        // F9a : l'outil des documents d'un assuré n'est offert que si zia-mcp le publie ; ses règles et le bloc
+        // <detected_navs> n'accompagnent que les tours où il l'est.
+        ToolCallback[] turnTools = turnToolCallbacks(mcpToolCallbacks);
+        boolean insuredDocumentsTool = Arrays.stream(turnTools)
+                .anyMatch(callback -> INSURED_DOCUMENTS_TOOL.equals(callback.getToolDefinition().name()));
+
         Flux<Token> textTokens = internalChatClient
                 .prompt()
-                .system(agenticSystemPrompt(question, toolContext))
+                .system(agenticSystemPrompt(question, insuredDocumentsTool, toolContext))
                 .messages(conversationMemory.window(userId, question.conversationId(), conversationHistory,
                         toPromptMessages(conversationHistory), promptVersions))
-                .toolCallbacks(toolCallRecorder.wrap(turnToolCallbacks(mcpToolCallbacks)))
+                .toolCallbacks(toolCallRecorder.wrap(turnTools))
                 .toolContext(toolContext)
-                .user(currentUserMessage(question, userId, conversationHistory, workspaceProvided, toolContext))
+                .user(currentUserMessage(question, userId, conversationHistory, workspaceProvided,
+                        insuredDocumentsTool, toolContext))
                 .stream()
                 .chatResponse()
                 .doOnNext(usageTracker::accept)
@@ -282,12 +293,14 @@ public class RAGChatService extends AbstractChatService {
 
     /**
      * Question courante préfixée des blocs ajoutés par le système, dans cet ordre : {@code <retrieved_sources>} du
-     * tour précédent, {@code <conversation_attachments>}, puis, si l'utilisateur a choisi le workspace, la consigne
-     * prioritaire de recherche obligatoire. Ces blocs ne sont pas persistés et ne concernent que le dernier message :
-     * le system prompt et l'historique restent identiques d'un tour à l'autre (prefix caching).
+     * tour précédent, {@code <conversation_attachments>}, {@code <detected_navs>} si l'outil des documents d'un assuré
+     * est offert (F9a), puis, si l'utilisateur a choisi le workspace, la consigne prioritaire de recherche obligatoire.
+     * Ces blocs ne sont pas persistés et ne concernent que le dernier message : le system prompt et l'historique restent
+     * identiques d'un tour à l'autre (prefix caching).
      */
     String currentUserMessage(Question question, String userId, List<Message> conversationHistory,
-                              boolean workspaceProvided, Map<String, Object> toolContext) {
+                              boolean workspaceProvided, boolean insuredDocumentsTool,
+                              Map<String, Object> toolContext) {
         String directive = "";
         if (workspaceProvided) {
             Prompt prompt = promptRegistry.get(PromptId.FORCED_RETRIEVAL_DIRECTIVE, question.language());
@@ -295,6 +308,9 @@ public class RAGChatService extends AbstractChatService {
             directive = prompt.render("workspace", question.workspace()).strip();
         }
         String message = withContextBlock(directive, question.query());
+        if (insuredDocumentsTool) {
+            message = withContextBlock(NavsDetector.render(question.query()), message);
+        }
         message = withContextBlock(ConversationAttachmentsRenderer.render(conversationAttachments(question, userId)), message);
         return withContextBlock(retrievedSourcesForCurrentTurn(conversationHistory), message);
     }
@@ -316,12 +332,23 @@ public class RAGChatService extends AbstractChatService {
         return callbacks.toArray(ToolCallback[]::new);
     }
 
-    private String agenticSystemPrompt(Question question, Map<String, Object> toolContext) {
+    /**
+     * Prompt système de l'agent, suivi des règles de l'outil des documents d'un assuré s'il est offert : stable pour une
+     * configuration donnée (prefix caching).
+     */
+    private String agenticSystemPrompt(Question question, boolean insuredDocumentsTool,
+                                       Map<String, Object> toolContext) {
         // Prompt non orienté RAG : le LLM décide lui-même d'appeler le tool de recherche
         // documentaire, et répond directement aux demandes situationnelles (résumé, traduction...).
         Prompt prompt = promptRegistry.get(PromptId.AGENTIC_SYSTEM, question.language());
         ToolContextKeys.recordPrompt(toolContext, prompt);
-        return prompt.render("response_format", question.responseFormat());
+        String system = prompt.render("response_format", question.responseFormat());
+        if (!insuredDocumentsTool) {
+            return system;
+        }
+        Prompt rules = promptRegistry.get(PromptId.INSURED_DOCUMENTS_RULES, question.language());
+        ToolContextKeys.recordPrompt(toolContext, rules);
+        return system.strip() + "\n\n" + rules.render(Map.of()).strip();
     }
 
 }

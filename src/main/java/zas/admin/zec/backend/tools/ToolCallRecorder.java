@@ -194,7 +194,9 @@ public final class ToolCallRecorder {
             Map<String, Object> displayedArguments = eventArguments(arguments(toolInput));
             emit(toolContext, new ToolCallToken(callId, tool, displayedArguments));
 
-            if (approvals != null && approvals.requiresApproval(tool)) {
+            if (approvals != null && approvals.requiresApproval(tool,
+                    contextValue(toolContext, ToolContextKeys.CTX_USER_ID),
+                    contextValue(toolContext, ToolContextKeys.CTX_CONVERSATION_ID))) {
                 String refusal = awaitApproval(toolContext, callId, tool, displayedArguments);
                 if (refusal != null) {
                     String result = ToolCallRecord.STATUS_REJECTED.equals(refusal) ? REJECTED_RESULT : NOT_APPROVED_RESULT;
@@ -226,9 +228,9 @@ public final class ToolCallRecorder {
             if (userId == null || conversationId == null) {
                 return ToolCallRecord.STATUS_CANCELLED;
             }
-            var request = approvals.open(userId, conversationId);
+            var request = approvals.open(userId, conversationId, tool);
             emit(toolContext, new ApprovalRequiredToken(callId, request.approvalId(), tool, displayedArguments,
-                    request.expiresAt()));
+                    request.expiresAt(), request.conversationGrantAllowed()));
             return switch (approvals.await(request.approvalId())) {
                 case APPROVED -> null;
                 case REJECTED -> ToolCallRecord.STATUS_REJECTED;

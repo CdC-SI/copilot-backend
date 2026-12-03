@@ -10,6 +10,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Limit;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
@@ -153,6 +154,7 @@ public class ConversationService {
         conversationRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationTitleRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationMemory.forget(userId, conversationId);
+        toolApprovalService.revokeAll(userId, conversationId);
     }
 
     public void renameConversation(String userId, String conversationId, String newTitle) {
@@ -341,12 +343,15 @@ public class ConversationService {
     }
 
     /**
-     * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation.
+     * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation. Hors transaction : aucune connexion
+     * n'est retenue pendant que l'autorisation pour la conversation (F9a) est validée dans sa propre transaction.
      *
-     * @return {@code false} si la demande est inconnue, déjà tranchée (expirée, annulée) ou d'un autre utilisateur
+     * @see ToolApprovalService#decide(String, String, String, ToolApprovalService.Verdict)
      */
-    public boolean decideToolApproval(String userId, String conversationId, String approvalId, boolean approved) {
-        return toolApprovalService.decide(userId, conversationId, approvalId, approved);
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public ToolApprovalService.DecisionOutcome decideToolApproval(String userId, String conversationId,
+                                                                  String approvalId, ToolApprovalService.Verdict verdict) {
+        return toolApprovalService.decide(userId, conversationId, approvalId, verdict);
     }
 
     /**

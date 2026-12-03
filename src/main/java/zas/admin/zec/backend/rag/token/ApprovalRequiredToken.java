@@ -12,9 +12,10 @@ import java.util.Map;
  * @param tool       nom du tool
  * @param arguments  arguments fournis par le LLM, tronqués pour l'affichage
  * @param expiresAt  instant au-delà duquel la demande est refusée d'office
+ * @param conversationGrantAllowed le tool peut être autorisé pour toute la conversation (F9a)
  */
 public record ApprovalRequiredToken(String callId, String approvalId, String tool, Map<String, Object> arguments,
-                                    Instant expiresAt) implements Token {
+                                    Instant expiresAt, boolean conversationGrantAllowed) implements Token {
 
     @Override
     public String content() {
