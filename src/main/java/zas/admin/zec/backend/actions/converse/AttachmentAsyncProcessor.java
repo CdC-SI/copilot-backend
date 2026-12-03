@@ -104,8 +104,10 @@ public class AttachmentAsyncProcessor {
                 return entity.getFileBytes();
             });
 
-            // Hors transaction : appel OCR LLM (potentiellement long, pas de connexion DB maintenue)
-            var content = ocrService.ocrFile(fileBytes);
+            // Hors transaction : appel OCR LLM (potentiellement long, pas de connexion DB maintenue).
+            // Pour un PDF multi-page, l'extraction est interrompue entre deux pages si la pièce jointe
+            // a été supprimée entre-temps (annulation) : évite de poursuivre des appels LLM inutiles.
+            var content = ocrService.ocrFile(fileBytes, () -> attachmentRepository.existsById(attachmentId));
 
             // Transaction 2 : persistance du contenu OCR + statut PROCESSED
             transactionTemplate.executeWithoutResult(status -> {

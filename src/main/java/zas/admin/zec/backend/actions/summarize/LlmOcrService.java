@@ -22,6 +22,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 @Slf4j
 @Service
@@ -45,11 +46,20 @@ public class LlmOcrService {
     }
 
     public String ocrFile(byte[] fileBytes) throws IOException {
+        return ocrFile(fileBytes, () -> true);
+    }
+
+    /**
+     * @param shouldContinue vérifié entre chaque page d'un PDF multi-page ; permet d'interrompre
+     *                        une extraction longue si l'appelant a été annulé (ex. : pièce jointe supprimée).
+     *                        N'interrompt pas un appel LLM déjà en cours (image, ou page PDF courante).
+     */
+    public String ocrFile(byte[] fileBytes, BooleanSupplier shouldContinue) throws IOException {
         String mimeType = detectMimeType(fileBytes);
         log.info("Detected MIME type: {}", mimeType);
 
         if ("application/pdf".equals(mimeType)) {
-            return ocrPdfDocument(fileBytes);
+            return ocrPdfDocument(fileBytes, shouldContinue);
         } else if (IMAGE_MIME_TYPES.contains(mimeType)) {
             return ocrImage(fileBytes);
         } else {
@@ -82,7 +92,7 @@ public class LlmOcrService {
         }
     }
 
-    private String ocrPdfDocument(byte[] pdfBytes) throws IOException {
+    private String ocrPdfDocument(byte[] pdfBytes, BooleanSupplier shouldContinue) throws IOException {
         int dpi = 150;
 
         String ocrPrompt = """
@@ -98,6 +108,11 @@ public class LlmOcrService {
             int pages = doc.getNumberOfPages();
 
             for (int i = 0; i < pages; i++) {
+                if (!shouldContinue.getAsBoolean()) {
+                    log.info("Extraction OCR interrompue après la page {} / {} (annulation demandée)", i, pages);
+                    break;
+                }
+
                 byte[] pngBytes = renderPagePng(renderer, i, dpi);
                 String pageText = performOcr(pngBytes, ocrPrompt);
 
