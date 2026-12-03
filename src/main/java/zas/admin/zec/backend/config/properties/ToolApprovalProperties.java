@@ -2,6 +2,7 @@ package zas.admin.zec.backend.config.properties;
 
 import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.Duration;
@@ -23,6 +24,7 @@ import java.util.List;
 public record ToolApprovalProperties(List<String> requiredTools, @NotNull Duration timeout,
                                      List<String> conversationGrantableTools) {
 
+    @ConstructorBinding
     public ToolApprovalProperties {
         requiredTools = names(requiredTools);
         conversationGrantableTools = names(conversationGrantableTools);
