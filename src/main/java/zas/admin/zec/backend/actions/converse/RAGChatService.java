@@ -83,6 +83,8 @@ public class RAGChatService extends AbstractChatService {
 
     /** Outil zia-mcp des documents du dossier GED d'un assuré (F9a). */
     static final String INSURED_DOCUMENTS_TOOL = "list_insured_documents";
+    /** Outil zia-mcp de lecture d'un document du dossier GED (F9e), utilisable avec la liste des documents. */
+    static final String INSURED_DOCUMENT_READING_TOOL = "read_insured_document";
 
     private final ChatClient internalChatClient;
     /** Callbacks des tools (sans état), créés une fois ; enveloppés à chaque tour par le {@link ToolCallRecorder}. */
@@ -202,12 +204,16 @@ public class RAGChatService extends AbstractChatService {
         // F9a : l'outil des documents d'un assuré n'est offert que si zia-mcp le publie ; ses règles et le bloc
         // <detected_navs> n'accompagnent que les tours où il l'est.
         ToolCallback[] turnTools = turnToolCallbacks(mcpToolCallbacks);
-        boolean insuredDocumentsTool = Arrays.stream(turnTools)
-                .anyMatch(callback -> INSURED_DOCUMENTS_TOOL.equals(callback.getToolDefinition().name()));
+        boolean insuredDocumentsTool = offers(turnTools, INSURED_DOCUMENTS_TOOL);
+        // F9e : la lecture d'un document part d'un external_id de la liste : sans la liste, ni l'outil ni ses règles.
+        boolean documentReadingTool = insuredDocumentsTool && offers(turnTools, INSURED_DOCUMENT_READING_TOOL);
+        if (!insuredDocumentsTool) {
+            turnTools = without(turnTools, INSURED_DOCUMENT_READING_TOOL);
+        }
 
         Flux<Token> textTokens = internalChatClient
                 .prompt()
-                .system(agenticSystemPrompt(question, insuredDocumentsTool, toolContext))
+                .system(agenticSystemPrompt(question, insuredDocumentsTool, documentReadingTool, toolContext))
                 .messages(conversationMemory.window(userId, question.conversationId(), conversationHistory,
                         toPromptMessages(conversationHistory), promptVersions))
                 .toolCallbacks(toolCallRecorder.wrap(turnTools))
@@ -315,6 +321,15 @@ public class RAGChatService extends AbstractChatService {
         return withContextBlock(retrievedSourcesForCurrentTurn(conversationHistory), message);
     }
 
+    private static boolean offers(ToolCallback[] tools, String name) {
+        return Arrays.stream(tools).anyMatch(callback -> name.equals(callback.getToolDefinition().name()));
+    }
+
+    private static ToolCallback[] without(ToolCallback[] tools, String name) {
+        return Arrays.stream(tools).filter(callback -> !name.equals(callback.getToolDefinition().name()))
+                .toArray(ToolCallback[]::new);
+    }
+
     /** Tools natifs puis outils zia-mcp du tour (un outil MCP homonyme d'un tool natif est ignoré). */
     private ToolCallback[] turnToolCallbacks(List<ToolCallback> mcpToolCallbacks) {
         if (mcpToolCallbacks.isEmpty()) {
@@ -333,10 +348,10 @@ public class RAGChatService extends AbstractChatService {
     }
 
     /**
-     * Prompt système de l'agent, suivi des règles de l'outil des documents d'un assuré s'il est offert : stable pour une
-     * configuration donnée (prefix caching).
+     * Prompt système de l'agent, suivi des règles de l'outil des documents d'un assuré s'il est offert, puis de celles de
+     * la lecture d'un document (F9e) : stable pour une configuration donnée (prefix caching).
      */
-    private String agenticSystemPrompt(Question question, boolean insuredDocumentsTool,
+    private String agenticSystemPrompt(Question question, boolean insuredDocumentsTool, boolean documentReadingTool,
                                        Map<String, Object> toolContext) {
         // Prompt non orienté RAG : le LLM décide lui-même d'appeler le tool de recherche
         // documentaire, et répond directement aux demandes situationnelles (résumé, traduction...).
@@ -348,7 +363,13 @@ public class RAGChatService extends AbstractChatService {
         }
         Prompt rules = promptRegistry.get(PromptId.INSURED_DOCUMENTS_RULES, question.language());
         ToolContextKeys.recordPrompt(toolContext, rules);
-        return system.strip() + "\n\n" + rules.render(Map.of()).strip();
+        system = system.strip() + "\n\n" + rules.render(Map.of()).strip();
+        if (!documentReadingTool) {
+            return system;
+        }
+        Prompt readingRules = promptRegistry.get(PromptId.INSURED_DOCUMENT_READING_RULES, question.language());
+        ToolContextKeys.recordPrompt(toolContext, readingRules);
+        return system + "\n\n" + readingRules.render(Map.of()).strip();
     }
 
 }

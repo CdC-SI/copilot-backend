@@ -344,6 +344,57 @@ class RAGChatServiceTest {
         assertFalse(text(prompt, MessageType.SYSTEM).contains("list_insured_documents"));
     }
 
+    /** F9e : avec la liste des documents, l'outil de lecture d'un document ajoute ses règles après celles de la liste. */
+    @Test
+    void documentReadingToolAddsItsRulesAfterThoseOfTheInsuredDocumentsTool() {
+        var tools = List.of(mcpTool("list_insured_documents"), mcpTool("read_insured_document"));
+        when(mcpToolProvider.toolCallbacks("******", "it")).thenReturn(tools);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Risposta.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        var tokens = service.answer(new Question("Riassumi la decisione", "it", "", "DETAILED", "COMPLETE", "conv",
+                        true, null), "user-1", HISTORY)
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .collectList().block(Duration.ofSeconds(10));
+
+        assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "it").render("response_format", "COMPLETE").strip()
+                        + "\n\n" + PROMPTS.get(PromptId.INSURED_DOCUMENTS_RULES, "it").render(Map.of()).strip()
+                        + "\n\n" + PROMPTS.get(PromptId.INSURED_DOCUMENT_READING_RULES, "it").render(Map.of()).strip(),
+                text(sentPrompt(), MessageType.SYSTEM));
+        var trace = tokens.stream().filter(TurnTraceToken.class::isInstance)
+                .map(t -> ((TurnTraceToken) t).trace()).reduce((first, last) -> last).orElseThrow();
+        assertEquals(Set.of("agentic-system/it", "insured-documents-rules/it", "insured-document-reading-rules/it"),
+                trace.prompts().keySet());
+    }
+
+    /** F9e : sans la liste des documents (source des external_id), l'outil de lecture n'est pas offert, ni ses règles. */
+    @Test
+    void documentReadingToolWithoutTheInsuredDocumentsToolIsNotOffered() {
+        var tools = List.of(mcpTool("read_insured_document"));
+        when(mcpToolProvider.toolCallbacks("******", "fr")).thenReturn(tools);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        service.answer(question(""), "user-1", HISTORY)
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "fr").render("response_format", "COMPLETE"),
+                text(prompt, MessageType.SYSTEM));
+        assertTrue(((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .noneMatch(callback -> "read_insured_document".equals(callback.getToolDefinition().name())));
+    }
+
+    private static ToolCallback mcpTool(String name) {
+        ToolCallback tool = mock(ToolCallback.class);
+        when(tool.getToolDefinition()).thenReturn(ToolDefinition.builder().name(name)
+                .description("d").inputSchema("{}").build());
+        return tool;
+    }
+
     @Test
     void forcedWorkspaceDirectiveGoesIntoTheCurrentUserMessageNotTheSystemPrompt() {
         var forcedTokens = answer(question("CSC"), "Réponse.<turn_meta status=\"answer\" used=\"\"/>");

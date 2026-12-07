@@ -12,6 +12,11 @@ public enum PromptId {
     AGENTIC_SYSTEM("agentic-system", "response_format"),
     /** Règles de l'outil zia-mcp {@code list_insured_documents}, ajoutées au prompt système quand il est offert (F9a). */
     INSURED_DOCUMENTS_RULES("insured-documents-rules"),
+    /**
+     * Règles de l'outil zia-mcp {@code read_insured_document}, ajoutées après {@link #INSURED_DOCUMENTS_RULES} quand
+     * les deux outils sont offerts (F9e).
+     */
+    INSURED_DOCUMENT_READING_RULES("insured-document-reading-rules"),
     /** Consigne de recherche obligatoire lorsque l'utilisateur a choisi le workspace. */
     FORCED_RETRIEVAL_DIRECTIVE("forced-retrieval-directive", "workspace"),
     /** Classification de la question parmi les workspaces ({@code RAGTool}). */
