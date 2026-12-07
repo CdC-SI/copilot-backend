@@ -205,8 +205,11 @@ public class RAGChatService extends AbstractChatService {
         // <detected_navs> n'accompagnent que les tours où il l'est.
         ToolCallback[] turnTools = turnToolCallbacks(mcpToolCallbacks);
         boolean insuredDocumentsTool = offers(turnTools, INSURED_DOCUMENTS_TOOL);
-        // F9e : la lecture d'un document part d'un external_id de la liste ; ses règles n'ont de sens qu'avec elle.
+        // F9e : la lecture d'un document part d'un external_id de la liste : sans la liste, ni l'outil ni ses règles.
         boolean documentReadingTool = insuredDocumentsTool && offers(turnTools, INSURED_DOCUMENT_READING_TOOL);
+        if (!insuredDocumentsTool) {
+            turnTools = without(turnTools, INSURED_DOCUMENT_READING_TOOL);
+        }
 
         Flux<Token> textTokens = internalChatClient
                 .prompt()
@@ -320,6 +323,11 @@ public class RAGChatService extends AbstractChatService {
 
     private static boolean offers(ToolCallback[] tools, String name) {
         return Arrays.stream(tools).anyMatch(callback -> name.equals(callback.getToolDefinition().name()));
+    }
+
+    private static ToolCallback[] without(ToolCallback[] tools, String name) {
+        return Arrays.stream(tools).filter(callback -> !name.equals(callback.getToolDefinition().name()))
+                .toArray(ToolCallback[]::new);
     }
 
     /** Tools natifs puis outils zia-mcp du tour (un outil MCP homonyme d'un tool natif est ignoré). */

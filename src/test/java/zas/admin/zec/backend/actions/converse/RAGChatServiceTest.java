@@ -368,9 +368,9 @@ class RAGChatServiceTest {
                 trace.prompts().keySet());
     }
 
-    /** F9e : sans la liste des documents (source des external_id), l'outil de lecture n'ajoute aucune règle. */
+    /** F9e : sans la liste des documents (source des external_id), l'outil de lecture n'est pas offert, ni ses règles. */
     @Test
-    void documentReadingToolWithoutTheInsuredDocumentsToolAddsNoRules() {
+    void documentReadingToolWithoutTheInsuredDocumentsToolIsNotOffered() {
         var tools = List.of(mcpTool("read_insured_document"));
         when(mcpToolProvider.toolCallbacks("******", "fr")).thenReturn(tools);
         when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
@@ -381,8 +381,11 @@ class RAGChatServiceTest {
                 .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
                 .collectList().block(Duration.ofSeconds(10));
 
+        Prompt prompt = sentPrompt();
         assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "fr").render("response_format", "COMPLETE"),
-                text(sentPrompt(), MessageType.SYSTEM));
+                text(prompt, MessageType.SYSTEM));
+        assertTrue(((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .noneMatch(callback -> "read_insured_document".equals(callback.getToolDefinition().name())));
     }
 
     private static ToolCallback mcpTool(String name) {
