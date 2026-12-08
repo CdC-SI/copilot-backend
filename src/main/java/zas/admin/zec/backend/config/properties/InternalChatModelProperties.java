@@ -10,5 +10,4 @@ public record InternalChatModelProperties(
         String chatModel,
         String chatBaseUrl,
         String embeddingModel,
-        String embeddingBaseUrl,
-        Integer embeddingDimensions) {}
+        String embeddingBaseUrl) {}

@@ -22,7 +22,7 @@ import zas.admin.zec.backend.observability.CorrelationId;
 @Configuration
 @EnableJpaAuditing
 @EnableConfigurationProperties({ApplicationProperties.class, FAQSearchProperties.class,
-        DeepLProperties.class, ProxyProperties.class,
+        ProxyProperties.class,
         EmbeddingServiceProperties.class, AttachmentOcrProperties.class, ZiaRagProperties.class})
 public class WebClientConfig {
     private final ProxyProperties proxyProperties;

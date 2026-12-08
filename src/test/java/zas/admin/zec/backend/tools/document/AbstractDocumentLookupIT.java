@@ -45,7 +45,6 @@ import java.util.Map;
         "management.health.jms.enabled=false",
         "management.health.mail.enabled=false",
         "proxy.enabled=false",
-        "ai.agent.ii-data-folder=.",
         "nuxeo.url=http://127.0.0.1:1",
         "nuxeo.username=test",
         "nuxeo.password=test",
