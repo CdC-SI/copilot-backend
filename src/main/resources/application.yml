@@ -88,7 +88,6 @@ spring:
         chat-base-url: ${INTERNAL_CHAT_BASE_URL}
         embedding-model: ${INTERNAL_EMBEDDING_MODEL}
         embedding-base-url: ${INTERNAL_EMBEDDING_BASE_URL}
-        embedding-dimensions: ${EMBEDDING_DIMENSIONS:1024}
         vision-model: ${VISION_MODEL}
         vision-base-url: ${VISION_BASE_URL}
 
@@ -225,9 +224,6 @@ logging:
     org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor: ${LOG_LEVEL_CHAT_CLIENT_ADVISOR:OFF}
     org.springframework.security: ${LOG_LEVEL_SPRING_SECURITY:INFO}
     com.vladmihalcea.flexypool: WARN
-deepl:
-  auth-key: ${DEEPL_API_KEY:deepl_auth_key}
-  default-target-lang: 'fr'
 zas:
   security:
     blue-token:
@@ -238,10 +234,6 @@ proxy:
   port: ${PROXY_PORT:8080}
   non-proxy-hosts: ${NON_PROXY_HOSTS:localhost,.admin.ch}
   enabled: true
-ai:
-  agent:
-    ii-data-folder: ${II_DATA_FOLDER}
-
 nuxeo:
   url: ${NUXEO_URL}
   username: ${NUXEO_USERNAME}

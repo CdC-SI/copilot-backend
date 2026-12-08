@@ -20,11 +20,9 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.web.util.UriComponentsBuilder;
 import zas.admin.zec.backend.config.properties.InternalChatModelProperties;
 import zas.admin.zec.backend.config.properties.LlmResilienceProperties;
-import zas.admin.zec.backend.config.properties.PublicChatModelProperties;
 
 @Configuration
-@EnableConfigurationProperties({PublicChatModelProperties.class, InternalChatModelProperties.class,
-        LlmResilienceProperties.class})
+@EnableConfigurationProperties({InternalChatModelProperties.class, LlmResilienceProperties.class})
 public class ChatModelsConfig {
 
     static final String INTERNAL_CHAT_CIRCUIT_BREAKER = "internal-chat";

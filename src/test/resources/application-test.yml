@@ -8,5 +8,3 @@ spring:
     vectorstore:
       pgvector:
         initialize-schema: false
-
-II_DATA_FOLDER: ''
