@@ -128,8 +128,9 @@ public class ChatModelsConfig {
                 .build();
     }
 
-    private static String apiBaseUrl(String baseUrl) {
-        // OpenAiApi appended /v1; the SDK expects it in the base URL.
-        return UriComponentsBuilder.fromUriString(baseUrl).pathSegment("v1").toUriString();
+    static String apiBaseUrl(String baseUrl) {
+        // Convention ZIA : URL racine du model-serving, sans /v1, que le SDK OpenAI attend dans l'URL de base.
+        String trimmed = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        return trimmed.endsWith("/v1") ? trimmed : UriComponentsBuilder.fromUriString(trimmed).pathSegment("v1").toUriString();
     }
 }

@@ -206,6 +206,14 @@ class ChatModelsConfigTest {
     }
 
     @Test
+    void apiBaseUrlAppendsV1OnlyWhenMissing() {
+        assertEquals("https://llm.example/v1", ChatModelsConfig.apiBaseUrl("https://llm.example"));
+        assertEquals("https://llm.example/v1", ChatModelsConfig.apiBaseUrl("https://llm.example/"));
+        assertEquals("https://llm.example/v1", ChatModelsConfig.apiBaseUrl("https://llm.example/v1"));
+        assertEquals("https://llm.example/v1", ChatModelsConfig.apiBaseUrl("https://llm.example/v1/"));
+    }
+
+    @Test
     void embeddingUsesExistingEndpointAndModel() throws InterruptedException {
         responses.add(new StubResponse("application/json", """
                 {"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2]}],
