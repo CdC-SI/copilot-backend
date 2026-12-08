@@ -133,14 +133,6 @@ attachment-ocr:
   max-pages: ${ATTACHMENT_MAX_PAGES:1000}
   poll-interval: ${ATTACHMENT_OCR_POLL_INTERVAL:2s}
   job-timeout: ${ATTACHMENT_OCR_JOB_TIMEOUT:1h}
-identity-check:
-  baseUrl: ${IDENTITY_CHECK_BASE_URL:https://api.int.adnovum-vips.ch}
-  call-back-url: ${IDENTITY_CHECK_CALL_BACK_URL:http://localhost:4200/tools}
-  # Client keystore (mTLS), mounted outside the classpath (e.g. file:/mnt/secrets/identity-check.p12); ignored when empty
-  keystore:
-    location: ${IDENTITY_CHECK_KEYSTORE_LOCATION:}
-    password: ${IDENTITY_CHECK_KEYSTORE_PASSWORD:}
-    type: PKCS12
 server:
   tomcat:
     max-swallow-size: -1

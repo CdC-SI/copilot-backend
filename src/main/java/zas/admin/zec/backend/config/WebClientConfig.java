@@ -1,14 +1,9 @@
 package zas.admin.zec.backend.config;
 
 import io.micrometer.observation.ObservationRegistry;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.restclient.autoconfigure.RestClientSsl;
-import org.springframework.boot.ssl.SslBundle;
-import org.springframework.boot.ssl.jks.JksSslStoreBundle;
-import org.springframework.boot.ssl.jks.JksSslStoreDetails;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -24,20 +19,16 @@ import reactor.netty.transport.ProxyProvider;
 import zas.admin.zec.backend.config.properties.*;
 import zas.admin.zec.backend.observability.CorrelationId;
 
-@Slf4j
 @Configuration
 @EnableJpaAuditing
 @EnableConfigurationProperties({ApplicationProperties.class, FAQSearchProperties.class,
-        DeepLProperties.class, ProxyProperties.class, IdentityCheckProperties.class,
+        DeepLProperties.class, ProxyProperties.class,
         EmbeddingServiceProperties.class, AttachmentOcrProperties.class, ZiaRagProperties.class})
 public class WebClientConfig {
     private final ProxyProperties proxyProperties;
-    private final IdentityCheckProperties identityCheckProperties;
 
-
-    public WebClientConfig(ProxyProperties proxyProperties, IdentityCheckProperties identityCheckProperties) {
+    public WebClientConfig(ProxyProperties proxyProperties) {
         this.proxyProperties = proxyProperties;
-        this.identityCheckProperties = identityCheckProperties;
     }
 
     @Bean
@@ -101,24 +92,5 @@ public class WebClientConfig {
         executor.setThreadNamePrefix("EmbeddingJobExecutor-");
         executor.initialize();
         return executor;
-    }
-
-    @Bean(name = "identityCheckRestClient")
-    public RestClient identityCheckRestClient(RestClient.Builder builder, RestClientSsl ssl) {
-        RestClient.Builder clientBuilder = builder.clone().baseUrl(identityCheckProperties.baseUrl());
-        var keystore = identityCheckProperties.keystore();
-        if (keystore.isConfigured()) {
-            clientBuilder.apply(ssl.fromBundle(identityCheckSslBundle(keystore)));
-            log.info("Identity-check client keystore loaded from {}", keystore.location());
-        } else {
-            log.info("No identity-check client keystore configured (IDENTITY_CHECK_KEYSTORE_LOCATION): calls are made without client certificate");
-        }
-
-        return clientBuilder.build();
-    }
-
-    static SslBundle identityCheckSslBundle(IdentityCheckProperties.Keystore keystore) {
-        var keyStoreDetails = new JksSslStoreDetails(keystore.type(), null, keystore.location(), keystore.password());
-        return SslBundle.of(new JksSslStoreBundle(keyStoreDetails, null));
     }
 }

@@ -38,8 +38,6 @@ import zas.admin.zec.backend.actions.analyze.FeedbackReportConfigService;
 import zas.admin.zec.backend.actions.api.PublicKeyController;
 import zas.admin.zec.backend.actions.askfaq.FAQItemsController;
 import zas.admin.zec.backend.actions.askfaq.FAQService;
-import zas.admin.zec.backend.actions.authenticate.IdentityCheckController;
-import zas.admin.zec.backend.actions.authenticate.IdentityCheckService;
 import zas.admin.zec.backend.actions.authorize.Role;
 import zas.admin.zec.backend.actions.authorize.User;
 import zas.admin.zec.backend.actions.authorize.UserController;
@@ -130,7 +128,7 @@ class ControllerSecurityTest {
     @EnableWebMvc
     @Import({SecurityConfig.class, AuthorizationLogic.class, ExceptionsHandler.class,
             AlertController.class, PublicKeyController.class, FAQItemsController.class, WorkspaceController.class,
-            IdentityCheckController.class, CatalogController.class, FeedbackKPIController.class,
+            CatalogController.class, FeedbackKPIController.class,
             ConversationController.class, VisualizeController.class, UserController.class,
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
@@ -152,7 +150,6 @@ class ControllerSecurityTest {
     @MockitoBean ApiKeyService apiKeyService;
     @MockitoBean FAQService faqService;
     @MockitoBean WorkspaceService workspaceService;
-    @MockitoBean IdentityCheckService identityCheckService;
     @MockitoBean CatalogService catalogService;
     @MockitoBean CatalogYamlMapper catalogYamlMapper;
     @MockitoBean FeedbackQueryService feedbackQueryService;
@@ -428,9 +425,6 @@ class ControllerSecurityTest {
         list.add(json(HttpMethod.POST, "/api/workspaces", Access.ADMIN, "{\"name\":\"ws\"}"));
         list.add(json(HttpMethod.PUT, "/api/workspaces/{name}", Access.ADMIN, "{\"description\":\"d\"}", "ws"));
         list.add(call(HttpMethod.DELETE, "/api/workspaces/{name}", Access.ADMIN, "ws"));
-        // Vérification d'identité
-        list.add(json(HttpMethod.POST, "/api/identity-check/start", Access.ADMIN, "{\"dateOfBirth\":\"1980-01-01\"}"));
-        list.add(get("/api/identity-check/status", Access.ADMIN));
         // Catalogue
         list.add(upload("/api/admin/catalog/import", Access.ADMIN,
                 new MockMultipartFile("file", "catalog.yaml", "application/yaml", "sources: []".getBytes(StandardCharsets.UTF_8))));

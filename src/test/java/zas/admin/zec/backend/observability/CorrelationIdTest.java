@@ -69,7 +69,7 @@ class CorrelationIdTest {
     @Test
     void restClientInterceptorAddsTheCurrentCorrelationId() throws Exception {
         MDC.put(CorrelationId.MDC_KEY, "corr-2");
-        var request = new MockClientHttpRequest(HttpMethod.GET, URI.create("http://identity-check/api"));
+        var request = new MockClientHttpRequest(HttpMethod.GET, URI.create("http://downstream/api"));
 
         CorrelationId.restClientInterceptor().intercept(request, new byte[0],
                 (r, body) -> new MockClientHttpResponse(new byte[0], 200));
