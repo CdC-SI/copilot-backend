@@ -83,13 +83,15 @@ spring:
           log-prompt: ${OB_CHAT_CLIENT_PROMPT:false}
           log-completion: ${OB_CHAT_CLIENT_COMPLETION:false}
       internal:
-        api-key: ${OPENAI_API_KEY}
-        chat-model: ${INTERNAL_CHAT_MODEL}
-        chat-base-url: ${INTERNAL_CHAT_BASE_URL}
-        embedding-model: ${INTERNAL_EMBEDDING_MODEL}
-        embedding-base-url: ${INTERNAL_EMBEDDING_BASE_URL}
-        vision-model: ${VISION_MODEL}
-        vision-base-url: ${VISION_BASE_URL}
+        # Model-serving interne, noms partagés avec zia-rag et zia-translation ; URLs racine, sans /v1 (C4).
+        # Anciens noms (OPENAI_API_KEY, INTERNAL_*, VISION_*) lus en repli le temps de la promotion des values.
+        api-key: ${ZIA_INTERNAL_API_KEY:${OPENAI_API_KEY}}
+        chat-model: ${ZIA_LLM_MODEL:${INTERNAL_CHAT_MODEL}}
+        chat-base-url: ${ZIA_LLM_BASE_URL:${INTERNAL_CHAT_BASE_URL}}
+        embedding-model: ${ZIA_EMBEDDING_MODEL:${INTERNAL_EMBEDDING_MODEL}}
+        embedding-base-url: ${ZIA_EMBEDDING_BASE_URL:${INTERNAL_EMBEDDING_BASE_URL}}
+        vision-model: ${ZIA_VISION_MODEL:${VISION_MODEL}}
+        vision-base-url: ${ZIA_VISION_BASE_URL:${VISION_BASE_URL}}
 
     vectorstore:
       observations:
@@ -101,7 +103,7 @@ spring:
         index-type: hnsw
         table-name: vector_store
         initialize-schema: ${PG_VECTOR_INIT:false}
-        schema-name: ${PG_VECTOR_SCHEMA:public}
+        schema-name: ${PGVECTOR_SCHEMA_NAME:${PG_VECTOR_SCHEMA:public}}
   mvc:
     async:
       request-timeout: 120000
@@ -176,7 +178,7 @@ zia:
       fallback:
         chat-model: ${FALLBACK_CHAT_MODEL:}
         chat-base-url: ${FALLBACK_CHAT_BASE_URL:}
-        api-key: ${FALLBACK_API_KEY:${OPENAI_API_KEY:}}
+        api-key: ${FALLBACK_API_KEY:${ZIA_INTERNAL_API_KEY:${OPENAI_API_KEY:}}}
         reasoning-effort: ${FALLBACK_REASONING_EFFORT:}
     # T3 : prix par million de tokens pour la métrique zia.llm.cost (optionnel ; clé = modèle renvoyé par le serveur).
     # Exemple : models: { "[Qwen/Qwen3-32B]": { input: 0.5, cached-input: 0.1, output: 1.5 } }
