@@ -30,6 +30,7 @@ import zas.admin.zec.backend.config.properties.MemoryProperties;
 import zas.admin.zec.backend.persistence.repository.ConversationSummaryRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.prompts.PromptId;
 import zas.admin.zec.backend.prompts.PromptRegistry;
 import zas.admin.zec.backend.rag.CitationRefs;
@@ -54,6 +55,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -73,13 +75,14 @@ class RAGChatServiceTest {
 
     private final ChatModel chatModel = mock(ChatModel.class);
     private final McpToolProvider mcpToolProvider = mock(McpToolProvider.class);
+    private final ConversationDossierRepository dossierRepository = mock(ConversationDossierRepository.class);
     private final RAGChatService service = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
             mock(ConversationAttachmentTool.class), mock(WorkspaceInferenceMonitoringService.class),
             new DocumentToolProperties(10), mock(AttachmentRepository.class),
             new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
             new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
                    ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS, mock(ApplicationEventPublisher.class)),
-            mcpToolProvider);
+            mcpToolProvider, dossierRepository);
 
     private static final ConsultedSource PROCESS = new ConsultedSource("p", "business_process", "business_process",
             "Processus P", "https://bpanda/p", null, null, "2026.03.02", "Brouillon", "BP-1", null, List.of());
@@ -193,7 +196,8 @@ class RAGChatServiceTest {
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
                         ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS,
-                        mock(ApplicationEventPublisher.class)), mock(McpToolProvider.class));
+                        mock(ApplicationEventPublisher.class)), mock(McpToolProvider.class),
+                mock(ConversationDossierRepository.class));
         var document = new Document("doc-1", "La rente est versée chaque mois.",
                 Map.of("title", "Mémento rentes", "url", "https://x/rentes", "source", "memento"));
         Map<String, Object> seenContext = new HashMap<>();
@@ -332,6 +336,7 @@ class RAGChatServiceTest {
     /** F9a : sans l'outil des documents d'un assuré, ni ses règles ni les NAVS de la question ne sont transmis. */
     @Test
     void withoutTheInsuredDocumentsToolTheNavsAreNotAnnounced() {
+        when(dossierRepository.findNavs("user-1", "conv")).thenReturn(Optional.of("756.1234.5678.97"));
         when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
                 .map(RAGChatServiceTest::chunk));
@@ -341,7 +346,34 @@ class RAGChatServiceTest {
 
         Prompt prompt = sentPrompt();
         assertFalse(text(prompt, MessageType.USER).contains("<detected_navs>"));
+        assertFalse(text(prompt, MessageType.USER).contains("<conversation_dossier"));
         assertFalse(text(prompt, MessageType.SYSTEM).contains("list_insured_documents"));
+    }
+
+    /** F9c : le dossier épinglé à la conversation est annoncé avant les NAVS de la question. */
+    @Test
+    void insuredDocumentsToolAnnouncesTheDossierPinnedToTheConversation() {
+        ToolCallback mcpTool = mock(ToolCallback.class);
+        when(mcpTool.getToolDefinition()).thenReturn(ToolDefinition.builder().name("list_insured_documents")
+                .description("d").inputSchema("{}").build());
+        when(mcpToolProvider.toolCallbacks(null, "fr")).thenReturn(List.of(mcpTool));
+        when(dossierRepository.findNavs("user-1", "conv")).thenReturn(Optional.of("756.1234.5678.97"));
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+        String query = "Et pour 756.9217.0769.80 ?";
+
+        service.answer(new Question(query, "fr", "", "DETAILED", "COMPLETE", "conv", true, null), "user-1", HISTORY)
+                .collectList().block(Duration.ofSeconds(10));
+
+        assertTrue(text(sentPrompt(), MessageType.USER).endsWith("""
+                <conversation_dossier navs="756.1234.5678.97"/>
+
+                <detected_navs>
+                - navs="756.9217.0769.80"; status=invalid
+                </detected_navs>
+
+                """ + query), text(sentPrompt(), MessageType.USER));
     }
 
     /** F9e : avec la liste des documents, l'outil de lecture d'un document ajoute ses règles après celles de la liste. */

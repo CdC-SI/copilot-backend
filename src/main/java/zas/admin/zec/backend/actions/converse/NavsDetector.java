@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -14,12 +15,14 @@ import java.util.regex.Pattern;
  * {@code list_insured_documents} ; un numéro à clé invalide est signalé pour que l'agent le fasse vérifier au lieu de
  * l'utiliser.
  */
-final class NavsDetector {
+public final class NavsDetector {
 
     /** Nombre maximal de numéros annoncés (borne la taille du bloc). */
     static final int MAX_NAVS = 10;
 
     private static final String SEPARATOR = "[.\\s\\u00A0\\u202F-]?";
+    private static final Pattern SEPARATORS = Pattern.compile("[.\\s\\u00A0\\u202F-]");
+    private static final Pattern DIGITS = Pattern.compile("756\\d{10}");
     private static final Pattern CANDIDATE = Pattern.compile(
             "(?<![\\d.])756" + SEPARATOR + "(\\d{4})" + SEPARATOR + "(\\d{4})" + SEPARATOR + "(\\d{2})(?!\\.?\\d)");
 
@@ -40,6 +43,20 @@ final class NavsDetector {
             found.computeIfAbsent(digits, d -> new DetectedNavs(format(d), hasValidCheckDigit(d)));
         }
         return List.copyOf(found.values());
+    }
+
+    /**
+     * NAVS saisi seul (F9c), séparateurs quelconques (points, espaces, tirets) : formaté {@code 756.XXXX.XXXX.XX} s'il
+     * compte 13 chiffres commençant par 756 avec une clé de contrôle valide, vide sinon.
+     */
+    public static Optional<String> parse(String value) {
+        if (value == null) {
+            return Optional.empty();
+        }
+        String digits = SEPARATORS.matcher(value).replaceAll("");
+        return DIGITS.matcher(digits).matches() && hasValidCheckDigit(digits)
+                ? Optional.of(format(digits))
+                : Optional.empty();
     }
 
     /** Bloc {@code <detected_navs>} des numéros de {@code text}, vide s'il n'y en a aucun. */

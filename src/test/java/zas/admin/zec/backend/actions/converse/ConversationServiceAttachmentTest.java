@@ -26,6 +26,7 @@ import zas.admin.zec.backend.actions.workspace.WorkspaceService;
 import zas.admin.zec.backend.config.properties.AttachmentOcrProperties;
 import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 
@@ -61,7 +62,7 @@ class ConversationServiceAttachmentTest {
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 2,
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
-                new PromptRegistry(), mock(ConversationMemory.class));
+                new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class));
     }
 
     private static byte[] pdfWithPages(int pages) throws IOException {

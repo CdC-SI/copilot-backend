@@ -16,6 +16,7 @@ import zas.admin.zec.backend.config.properties.DocumentToolProperties;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository.AttachmentSummary;
+import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.prompts.Prompt;
 import zas.admin.zec.backend.prompts.PromptId;
 import zas.admin.zec.backend.prompts.PromptRegistry;
@@ -97,6 +98,8 @@ public class RAGChatService extends AbstractChatService {
     private final ToolApprovalService toolApprovalService;
     /** Outils du serveur MCP zia-mcp (V1a), ajoutés à chaque tour aux tools natifs s'il est joignable. */
     private final McpToolProvider mcpToolProvider;
+    /** Dossier d'un assuré épinglé à la conversation (F9c), annoncé à l'agent avec l'outil des documents. */
+    private final ConversationDossierRepository conversationDossierRepository;
     public RAGChatService(@Qualifier(ChatClientConfig.INTERNAL_CHAT_CLIENT_BUILDER) ChatClient.Builder chatClientBuilder,
                           RAGTool ragTool,
                           DocumentTool documentTool,
@@ -107,10 +110,12 @@ public class RAGChatService extends AbstractChatService {
                           ToolApprovalService toolApprovalService,
                           PromptRegistry promptRegistry,
                           ConversationMemory conversationMemory,
-                          McpToolProvider mcpToolProvider) {
+                          McpToolProvider mcpToolProvider,
+                          ConversationDossierRepository conversationDossierRepository) {
         this.internalChatClient = chatClientBuilder.build();
         this.toolCallbacks = ToolCallbacks.from(ragTool, attachmentTool, documentTool);
         this.mcpToolProvider = mcpToolProvider;
+        this.conversationDossierRepository = conversationDossierRepository;
         this.workspaceInferenceMonitoringService = workspaceInferenceMonitoringService;
         this.documentToolProperties = documentToolProperties;
         this.attachmentRepository = attachmentRepository;
@@ -299,8 +304,9 @@ public class RAGChatService extends AbstractChatService {
 
     /**
      * Question courante préfixée des blocs ajoutés par le système, dans cet ordre : {@code <retrieved_sources>} du
-     * tour précédent, {@code <conversation_attachments>}, {@code <detected_navs>} si l'outil des documents d'un assuré
-     * est offert (F9a), puis, si l'utilisateur a choisi le workspace, la consigne prioritaire de recherche obligatoire.
+     * tour précédent, {@code <conversation_attachments>}, si l'outil des documents d'un assuré est offert,
+     * {@code <conversation_dossier>} (dossier épinglé à la conversation, F9c) et {@code <detected_navs>} (F9a), puis,
+     * si l'utilisateur a choisi le workspace, la consigne prioritaire de recherche obligatoire.
      * Ces blocs ne sont pas persistés et ne concernent que le dernier message : le system prompt et l'historique restent
      * identiques d'un tour à l'autre (prefix caching).
      */
@@ -316,9 +322,17 @@ public class RAGChatService extends AbstractChatService {
         String message = withContextBlock(directive, question.query());
         if (insuredDocumentsTool) {
             message = withContextBlock(NavsDetector.render(question.query()), message);
+            message = withContextBlock(conversationDossier(question, userId), message);
         }
         message = withContextBlock(ConversationAttachmentsRenderer.render(conversationAttachments(question, userId)), message);
         return withContextBlock(retrievedSourcesForCurrentTurn(conversationHistory), message);
+    }
+
+    /** Bloc {@code <conversation_dossier>} du dossier épinglé à la conversation (F9c), vide s'il n'y en a pas. */
+    private String conversationDossier(Question question, String userId) {
+        return conversationDossierRepository.findNavs(userId, question.conversationId())
+                .map(navs -> "<conversation_dossier navs=\"" + navs + "\"/>")
+                .orElse("");
     }
 
     private static boolean offers(ToolCallback[] tools, String name) {

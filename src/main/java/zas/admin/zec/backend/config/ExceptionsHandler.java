@@ -3,6 +3,7 @@ package zas.admin.zec.backend.config;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import zas.admin.zec.backend.actions.converse.ConversationConflictException;
+import zas.admin.zec.backend.actions.dossier.DossierException;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
 
 import java.util.Collection;
@@ -75,6 +77,17 @@ public class ExceptionsHandler {
         // Content-Type explicite : la requête de streaming accepte text/event-stream, pas le JSON de l'erreur.
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
                 .body(body(HttpStatus.CONFLICT, e.getCode(), request, null));
+    }
+
+    @ExceptionHandler(DossierException.class)
+    public ResponseEntity<Map<String, Object>> handleDossierException(HttpServletRequest request, DossierException e) {
+        log.debug("Dossier ({}) : {} {}", e.getStatus().value(), e.getMessage(), request.getRequestURI());
+        var response = ResponseEntity.status(e.getStatus()).contentType(MediaType.APPLICATION_JSON);
+        if (e.getRetryAfter() != null) {
+            response.header(HttpHeaders.RETRY_AFTER, e.getRetryAfter());
+        }
+        // Content-Type explicite : la requête du PDF accepte application/pdf, pas le JSON de l'erreur.
+        return response.body(body(e.getStatus(), e.getMessage(), request, null));
     }
 
     private static String joinMessages(Collection<? extends MessageSourceResolvable> errors) {

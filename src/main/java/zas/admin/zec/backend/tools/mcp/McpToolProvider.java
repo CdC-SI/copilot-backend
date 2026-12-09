@@ -116,9 +116,10 @@ public class McpToolProvider implements DisposableBean {
 
     /**
      * Appelle un outil pour le compte de l'utilisateur. Une erreur de transport invalide le client (réinitialisé au
-     * tour suivant) ; une erreur de protocole ({@link McpError}) le laisse intact.
+     * tour suivant) ; une erreur de protocole ({@link McpError}) le laisse intact. Utilisé par les callbacks de l'agent
+     * et, hors liste blanche, par le panneau « Dossier » (F9c).
      */
-    McpSchema.CallToolResult callTool(String name, Map<String, Object> arguments, RequestHeaders headers) {
+    public McpSchema.CallToolResult callTool(String name, Map<String, Object> arguments, RequestHeaders headers) {
         return withHeaders(headers, () -> {
             McpSyncClient current = initializedClient();
             try {
