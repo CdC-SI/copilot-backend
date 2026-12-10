@@ -13,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 import zas.admin.zec.backend.actions.authorize.UserService;
 import zas.admin.zec.backend.config.properties.ConversationStreamProperties;
 import zas.admin.zec.backend.config.security.RequireUser;
+import zas.admin.zec.backend.config.security.DossierAccess;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.tools.OpdoPersonalData;
 import zas.admin.zec.backend.tools.SecurityLogging;
@@ -105,11 +106,12 @@ public class ConversationController {
     public Flux<ServerSentEvent<String>> askQuestion(@ModelAttribute Question question, Authentication authentication) {
         var userUuid = userService.getUuid(authentication.getName());
         String userToken = UserToken.bearer(authentication);
+        boolean dossierAccess = DossierAccess.granted(authentication);
         var events = conversationService.streamAnswer(question.withDefaults(), userUuid)
                 .map(ConversationController::toServerSentEvent);
         // La gateway coupe une connexion inactive (30 s) : le flux peut se taire plus longtemps (approbation, LLM).
         return SseHeartbeat.withHeartbeat(events, streamProperties.heartbeatInterval())
-                .contextWrite(context -> UserToken.with(context, userToken));
+                .contextWrite(context -> UserToken.with(context, userToken).put(DossierAccess.CONTEXT_KEY, dossierAccess));
     }
 
     /**
