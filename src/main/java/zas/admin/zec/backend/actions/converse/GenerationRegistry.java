@@ -1,20 +1,27 @@
 package zas.admin.zec.backend.actions.converse;
 
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Générations de réponse en cours (F3b), en mémoire : le backend tourne sur une seule replica.
+ * <p>
+ * T6 : une génération est produite indépendamment des clients qui la lisent. Ses événements, numérotés à partir de
+ * 0, sont conservés tant qu'elle est dans le registre : un client déconnecté reprend le flux après le dernier
+ * événement reçu ({@code Last-Event-ID}).
  * <p>
  * Une génération est {@link State#STREAMING STREAMING} tant que la réponse est produite, puis
  * {@link State#SAVING SAVING} pendant l'enregistrement de l'échange ; elle est retirée une fois l'échange enregistré
@@ -22,6 +29,7 @@ import java.util.concurrent.TimeoutException;
  * <ul>
  *   <li>arrêter une génération côté serveur (Stop) ;</li>
  *   <li>refuser une seconde génération sur la même conversation tant que la première produit sa réponse ;</li>
+ *   <li>reprendre le flux d'une génération après une déconnexion (T6) ;</li>
  *   <li>attendre la fin des enregistrements en cours avant de relire ou de modifier l'historique.</li>
  * </ul>
  */
@@ -38,11 +46,17 @@ public class GenerationRegistry {
 
     public enum State { STREAMING, SAVING }
 
+    /** Événement du flux d'une génération, avec son identifiant SSE (rang dans le flux, à partir de 0). */
+    public record Event(long id, ChatStreamEvent event) {}
+
     /** Génération en cours. */
     public static final class Generation {
         private final String messageId;
         private final String userId;
         private final String conversationId;
+        private final String query;
+        private final String replaceMessageId;
+        private final Sinks.Many<Event> events = Sinks.many().replay().all();
         private final Sinks.Empty<Void> stop = Sinks.empty();
         private final CompletableFuture<Void> finished = new CompletableFuture<>();
         private final long startedAt = System.nanoTime();
@@ -50,14 +64,37 @@ public class GenerationRegistry {
         private volatile boolean stopRequested;
         private boolean subscribed;
 
-        private Generation(String messageId, String userId, String conversationId) {
+        private Generation(String messageId, String userId, Question question) {
             this.messageId = messageId;
             this.userId = userId;
-            this.conversationId = conversationId;
+            this.conversationId = question.conversationId();
+            this.query = question.query();
+            this.replaceMessageId = question.replaceMessageId();
         }
 
         public String messageId() {
             return messageId;
+        }
+
+        /** Génération vue par le client qui recharge la conversation. */
+        public ActiveGeneration toActiveGeneration() {
+            return new ActiveGeneration(messageId, query, replaceMessageId);
+        }
+
+        /**
+         * Lance la production des événements, souscrits par le serveur : la déconnexion d'un client ne l'interrompt
+         * pas.
+         */
+        void publish(Flux<ChatStreamEvent> source) {
+            var nextId = new AtomicLong();
+            // Producteur unique et séquentiel : tryEmit* ne peut pas échouer par émission concurrente.
+            source.map(event -> new Event(nextId.getAndIncrement(), event))
+                    .subscribe(events::tryEmitNext, events::tryEmitError, events::tryEmitComplete);
+        }
+
+        /** Événements d'identifiant supérieur à {@code lastEventId} (déjà émis puis à venir), jusqu'à la fin du flux. */
+        public Flux<Event> events(long lastEventId) {
+            return events.asFlux().filter(event -> event.id() > lastEventId);
         }
 
         public State state() {
@@ -108,7 +145,8 @@ public class GenerationRegistry {
      * @throws ConversationConflictException {@code GENERATION_IN_PROGRESS} si une réponse est encore produite sur la
      *                                       conversation ou si un enregistrement ne s'est pas terminé à temps
      */
-    public Generation begin(String messageId, String userId, String conversationId) {
+    public Generation begin(String messageId, String userId, Question question) {
+        String conversationId = question.conversationId();
         long deadline = System.nanoTime() + saveTimeout.toNanos();
         while (true) {
             List<Generation> saving;
@@ -119,7 +157,7 @@ public class GenerationRegistry {
                     throw new ConversationConflictException(ConversationConflictException.GENERATION_IN_PROGRESS);
                 }
                 if (current.isEmpty()) {
-                    var generation = new Generation(messageId, userId, conversationId);
+                    var generation = new Generation(messageId, userId, question);
                     generations.put(messageId, generation);
                     return generation;
                 }
@@ -129,6 +167,20 @@ public class GenerationRegistry {
                 throw new ConversationConflictException(ConversationConflictException.GENERATION_IN_PROGRESS);
             }
         }
+    }
+
+    /**
+     * Génération de l'utilisateur sur la conversation, quel que soit son état (T6 : reprise du flux).
+     *
+     * @return vide si elle est inconnue, terminée ou d'un autre utilisateur
+     */
+    public Optional<Generation> find(String messageId, String userId, String conversationId) {
+        return Optional.ofNullable(generations.get(messageId)).filter(g -> g.belongsTo(userId, conversationId));
+    }
+
+    /** Génération dont la réponse est encore produite sur la conversation (T6 : rechargement de la conversation). */
+    public Optional<Generation> streaming(String userId, String conversationId) {
+        return generationsOf(userId, conversationId).stream().filter(g -> g.state == State.STREAMING).findFirst();
     }
 
     /**
@@ -153,7 +205,7 @@ public class GenerationRegistry {
     }
 
     /**
-     * La réponse est produite (fin normale, Stop ou déconnexion) : l'échange est en cours d'enregistrement.
+     * La réponse est produite (fin normale ou Stop) : l'échange est en cours d'enregistrement.
      *
      * @return {@code true} si un Stop a été accepté avant ce passage (la réponse est alors interrompue)
      */

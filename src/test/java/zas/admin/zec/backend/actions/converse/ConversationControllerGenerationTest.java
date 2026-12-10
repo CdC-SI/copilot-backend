@@ -3,6 +3,7 @@ package zas.admin.zec.backend.actions.converse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -10,28 +11,36 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import reactor.core.publisher.Flux;
+import reactor.util.context.ContextView;
 import zas.admin.zec.backend.actions.authorize.UserService;
 import zas.admin.zec.backend.config.ExceptionsHandler;
 import zas.admin.zec.backend.config.properties.ConversationStreamProperties;
+import zas.admin.zec.backend.config.security.DossierAccess;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.tools.SecurityLogging;
 import zas.admin.zec.backend.tools.ToolApprovalService.DecisionOutcome;
 import zas.admin.zec.backend.tools.ToolApprovalService.Verdict;
 
 import java.time.Duration;
+import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** F3b : endpoint Stop et refus (409) d'une génération, renvoyés avant l'ouverture du flux SSE. */
+/** F3b : endpoint Stop et refus (409) d'une génération, renvoyés avant l'ouverture du flux SSE ; T6 : reprise du flux. */
 class ConversationControllerGenerationTest {
 
     private static final String USER = "user";
@@ -130,23 +139,68 @@ class ConversationControllerGenerationTest {
     }
 
     @Test
-    @DisplayName("T2 : le jeton Blue de l'utilisateur est posé dans le contexte Reactor du flux de réponse")
+    @DisplayName("T2 : le jeton Blue de l'utilisateur est transmis à la génération dans le contexte Reactor")
     void askQuestion_putsUserTokenInReactorContext() {
-        when(conversationService.streamAnswer(any(), eq(USER))).thenReturn(Flux.deferContextual(context ->
-                Flux.just(ChatStreamEvent.textDelta(context.getOrDefault(UserToken.CONTEXT_KEY, "absent")))));
+        when(conversationService.streamAnswer(any(), eq(USER), any())).thenReturn(Flux.empty());
         var jwt = Jwt.withTokenValue("jwt-value").header("alg", "none").claim("sub", "jdoe").build();
         var controller = new ConversationController(userService, conversationService, mock(SecurityLogging.class), STREAM);
 
-        var event = controller.askQuestion(new Question("Question ?", null, null, null, null, "conv", true, null),
-                new JwtAuthenticationToken(jwt)).blockFirst();
+        controller.askQuestion(new Question("Question ?", null, null, null, null, "conv", true, null),
+                new JwtAuthenticationToken(jwt)).blockLast();
 
-        assertTrue(event.data().contains("Bearer jwt-value"), event.data());
+        var context = ArgumentCaptor.forClass(ContextView.class);
+        verify(conversationService).streamAnswer(any(), eq(USER), context.capture());
+        assertTrue(context.getValue().<String>get(UserToken.CONTEXT_KEY).contains("jwt-value"));
+        assertFalse(context.getValue().<Boolean>get(DossierAccess.CONTEXT_KEY));
+    }
+
+    @Test
+    @DisplayName("T6 : reprise du flux après Last-Event-ID, événements numérotés")
+    void resume_streamsEventsAfterLastEventId() throws Exception {
+        when(conversationService.resumeAnswer(USER, "conv", "m1", 4)).thenReturn(Optional.of(Flux.just(
+                new GenerationRegistry.Event(5, ChatStreamEvent.done("m1", false)))));
+
+        var result = mockMvc.perform(get("/api/conversations/conv/generations/m1/events")
+                        .header("Last-Event-ID", "4")
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .principal(authentication))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        String body = mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(body.contains("id:5\nevent:done"), body);
+    }
+
+    @Test
+    @DisplayName("T6 : reprise sans Last-Event-ID : depuis le premier événement")
+    void resume_withoutLastEventId_startsFromTheBeginning() throws Exception {
+        when(conversationService.resumeAnswer(USER, "conv", "m1", -1)).thenReturn(Optional.of(Flux.empty()));
+
+        mockMvc.perform(get("/api/conversations/conv/generations/m1/events")
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .principal(authentication))
+                .andExpect(request().asyncStarted());
+
+        verify(conversationService).resumeAnswer(USER, "conv", "m1", -1);
+    }
+
+    @Test
+    @DisplayName("T6 : reprise d'une génération inconnue, terminée ou d'un autre utilisateur : 404")
+    void resume_unknown() throws Exception {
+        when(conversationService.resumeAnswer(USER, "conv", "m1", -1)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/conversations/conv/generations/m1/events")
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .principal(authentication))
+                .andExpect(status().isNotFound());
     }
 
     @Test
     @DisplayName("génération refusée : 409 JSON avec le code, malgré Accept: text/event-stream")
     void askQuestion_conflict_returnsJson409() throws Exception {
-        when(conversationService.streamAnswer(any(), eq(USER))).thenThrow(
+        when(conversationService.streamAnswer(any(), eq(USER), any())).thenThrow(
                 new ConversationConflictException(ConversationConflictException.TURN_NOT_REPLACEABLE));
 
         mockMvc.perform(multipart("/api/conversations")

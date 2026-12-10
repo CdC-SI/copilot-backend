@@ -40,7 +40,7 @@ class ChatStreamEventSseTest {
     }
 
     private static void assertSse(ChatStreamEvent event, String name, String json) {
-        var sse = ConversationController.toServerSentEvent(event);
+        var sse = ConversationController.toServerSentEvent(new GenerationRegistry.Event(0, event));
         assertEquals(name, sse.event());
         assertEquals(json, sse.data());
     }

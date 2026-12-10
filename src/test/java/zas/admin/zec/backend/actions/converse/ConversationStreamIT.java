@@ -389,6 +389,47 @@ class ConversationStreamIT {
     }
 
     @Test
+    void disconnectedClientResumesTheGenerationAfterItsLastEvent() throws Exception {
+        var release = new CountDownLatch(1);
+        LLM.script(out -> {
+            out.text("Début");
+            while (!LLM.await(release, Duration.ofMillis(50))) {
+                out.comment();
+            }
+            out.text(" et fin.").finish("stop");
+        }, release);
+
+        var stream = ask("Explique-moi les rentes de veuve.", null);
+        var start = stream.next(ChatStreamEvent.START);
+        assertEquals("0", start.id());
+        String conversationId = start.data().path("conversationId").asText();
+        String messageId = start.data().path("messageId").asText();
+        var first = stream.next(ChatStreamEvent.TEXT_DELTA);
+        assertEquals("Début", first.data().path("text").asText());
+        var generation = getJson("/api/conversations/" + conversationId).path("generation");
+        assertEquals(messageId, generation.path("messageId").asText());
+        assertEquals("Explique-moi les rentes de veuve.", generation.path("query").asText());
+
+        stream.close();
+        var resumed = new SseStream(http, resumeRequest(conversationId, messageId, first.id()));
+        release.countDown();
+
+        var rest = resumed.next(ChatStreamEvent.TEXT_DELTA);
+        assertEquals(Long.parseLong(first.id()) + 1, Long.parseLong(rest.id()));
+        assertEquals(" et fin.", rest.data().path("text").asText());
+        var done = resumed.next(ChatStreamEvent.DONE).data();
+        assertFalse(done.path("interrupted").asBoolean());
+        resumed.readAll();
+
+        var saved = savedMessage(messageId);
+        assertFalse(saved.interrupted());
+        assertEquals("Début et fin.", saved.message());
+        assertTrue(getJson("/api/conversations/" + conversationId).path("generation").isEmpty(), "plus de génération en cours");
+        assertEquals(404, http.send(resumeRequest(conversationId, messageId, "-1"),
+                HttpResponse.BodyHandlers.discarding()).statusCode());
+    }
+
+    @Test
     void stopIsPromptWhenTheLlmIsSilent() throws Exception {
         var release = new CountDownLatch(1);
         LLM.script(out -> {
@@ -492,6 +533,13 @@ class ConversationStreamIT {
                 HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
+    private HttpRequest resumeRequest(String conversationId, String messageId, String lastEventId) {
+        return request("/api/conversations/" + conversationId + "/generations/" + messageId + "/events")
+                .header("Accept", "text/event-stream")
+                .header("Last-Event-ID", lastEventId)
+                .GET().build();
+    }
+
     private JsonNode getJson(String path) throws Exception {
         var response = http.send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode(), response.body());
@@ -542,31 +590,37 @@ class ConversationStreamIT {
 
     // ---- lecture du flux SSE ----
 
-    record SseEvent(String name, JsonNode data) {}
+    record SseEvent(String id, String name, JsonNode data) {}
 
     /** Flux SSE lu en tâche de fond : les événements sont consommés dans l'ordre, avec délai maximal. */
     static final class SseStream {
 
-        private static final SseEvent END = new SseEvent("<end>", null);
+        private static final SseEvent END = new SseEvent(null, "<end>", null);
 
         private final BlockingQueue<SseEvent> events = new LinkedBlockingQueue<>();
         private final CompletableFuture<Integer> status = new CompletableFuture<>();
+        private final CompletableFuture<java.util.stream.Stream<String>> body = new CompletableFuture<>();
 
         SseStream(HttpClient http, HttpRequest request) {
             Thread.ofVirtual().start(() -> {
                 try {
                     var response = http.send(request, HttpResponse.BodyHandlers.ofLines());
+                    body.complete(response.body());
                     status.complete(response.statusCode());
+                    String id = null;
                     String name = null;
                     var data = new StringBuilder();
                     for (var it = response.body().iterator(); it.hasNext(); ) {
                         String line = it.next();
                         if (line.isEmpty()) {
                             if (name != null || !data.isEmpty()) {
-                                events.add(new SseEvent(name, JSON.readTree(data.toString())));
+                                events.add(new SseEvent(id, name, JSON.readTree(data.toString())));
                             }
+                            id = null;
                             name = null;
                             data.setLength(0);
+                        } else if (line.startsWith("id:")) {
+                            id = field(line, "id:");
                         } else if (line.startsWith("event:")) {
                             name = field(line, "event:");
                         } else if (line.startsWith("data:")) {
@@ -599,6 +653,11 @@ class ConversationStreamIT {
                     return event;
                 }
             }
+        }
+
+        /** Déconnexion du client : la connexion est fermée. */
+        void close() throws Exception {
+            body.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS).close();
         }
 
         /** Événements restants jusqu'à la fin du flux. */

@@ -461,6 +461,7 @@ class ControllerSecurityTest {
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations"), Access.USER,
                 () -> multipart("/api/conversations").param("query", "Bonjour")));
         list.add(call(HttpMethod.POST, "/api/conversations/{conversationId}/generations/{messageId}/stop", Access.USER, "c1", "m1"));
+        list.add(get("/api/conversations/{conversationId}/generations/{messageId}/events", Access.USER, "c1", "m1"));
         list.add(json(HttpMethod.POST, "/api/conversations/{conversationId}/approvals/{approvalId}", Access.USER,
                 "{\"decision\":\"APPROVE\"}", "c1", "a1"));
         list.add(get("/api/conversations/{conversationId}/attachments/{attachmentId}", Access.USER, "c1", 1));
