@@ -5,6 +5,7 @@ import ch.admin.zas.jweb.securityevents.core.SecurityEventsLogger;
 import ch.admin.zas.jweb.securityevents.core.utils.OPDOOperation;
 import ch.admin.zas.jweb.securityevents.core.utils.PersonalData;
 import ch.admin.zas.jweb.securityevents.event.OPDOEvent;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.ApplicationEventPublisher;
@@ -25,14 +26,23 @@ public class SecurityLogging {
     final SecurityEventsLogger logger = SecurityEventsLogger.getLogger();
 
     private final ApplicationEventPublisher applicationEventPublisher;
-    private final BuildProperties buildProperties;
+    private final String applicationName;
+    private final String applicationVersion;
     private final RequestDataProvider requestDataProvider;
     private final String applicationEnvironment;
 
-    public SecurityLogging(ApplicationEventPublisher applicationEventPublisher, BuildProperties buildProperties, RequestDataProvider requestDataProvider,
+    /**
+     * @param buildProperties absent hors build Maven (IDE sans le goal {@code spring-boot:build-info}) : nom de
+     *                        l'application et version « dev » à la place
+     */
+    public SecurityLogging(ApplicationEventPublisher applicationEventPublisher, ObjectProvider<BuildProperties> buildProperties,
+                           RequestDataProvider requestDataProvider,
+                           @Value("${spring.application.name}") String applicationName,
                            @Value("${application.environment:LOCAL}") String applicationEnvironment) {
+        BuildProperties build = buildProperties.getIfAvailable();
         this.applicationEventPublisher = applicationEventPublisher;
-        this.buildProperties = buildProperties;
+        this.applicationName = build != null ? build.getName() : applicationName;
+        this.applicationVersion = build != null ? build.getVersion() : "dev";
         this.requestDataProvider = requestDataProvider;
         this.applicationEnvironment = applicationEnvironment;
     }
@@ -52,9 +62,9 @@ public class SecurityLogging {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return OPDOEvent
                 .withEventSourceAndDescription(this, operationMessage)
-                .applicationName(buildProperties.getName())
+                .applicationName(applicationName)
                 .applicationNumber("77")
-                .applicationVersion(buildProperties.getVersion())
+                .applicationVersion(applicationVersion)
                 .applicationEnvironment(applicationEnvironment)
                 .username(auth.getName())
                 .userRoles(auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).collect(Collectors.joining(",")))

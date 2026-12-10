@@ -6,6 +6,7 @@ import ch.admin.zas.jweb.securityevents.event.OPDOEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -26,7 +27,8 @@ class SecurityLoggingTest {
 
     private final ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
     private final RequestDataProvider requestData = mock(RequestDataProvider.class);
-    private final SecurityLogging securityLogging = new SecurityLogging(publisher, buildProperties(), requestData, "TEST");
+    private final SecurityLogging securityLogging = new SecurityLogging(publisher, provider(buildProperties()), requestData,
+            "copilot-backend", "TEST");
 
     @AfterEach
     void clearSecurityContext() {
@@ -38,6 +40,13 @@ class SecurityLoggingTest {
         properties.setProperty("name", "copilot-backend");
         properties.setProperty("version", "5.0.0");
         return new BuildProperties(properties);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ObjectProvider<BuildProperties> provider(BuildProperties buildProperties) {
+        ObjectProvider<BuildProperties> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(buildProperties);
+        return provider;
     }
 
     private OPDOEvent publishedEvent() {
@@ -63,6 +72,18 @@ class SecurityLoggingTest {
         assertEquals("jdoe", event.getUsername());
         assertEquals("ROLE_USER,ROLE_ADMIN", event.getUserRoles());
         assertEquals("firstName=John, lastName=Doe", event.getResponsePersonalData().iterator().next().print());
+    }
+
+    @Test
+    void withoutBuildInfoTheEventCarriesTheApplicationNameAndADevVersion() {
+        var withoutBuildInfo = new SecurityLogging(publisher, provider(null), requestData, "copilot-backend", "LOCAL");
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("jdoe", null));
+
+        withoutBuildInfo.log("Accès à une conversation", OPDOOperation.READING, List.of());
+
+        var event = publishedEvent();
+        assertEquals("copilot-backend", event.getApplicationName());
+        assertEquals("dev", event.getApplicationVersion());
     }
 
     @Test
