@@ -6,6 +6,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import zas.admin.zec.backend.actions.converse.NavsDetector.DetectedNavs;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -81,5 +82,17 @@ class NavsDetectorTest {
                 - navs="756.9217.0769.80"; status=invalid
                 </detected_navs>""", NavsDetector.render("756.1234.5678.97 et 756.9217.0769.80"));
         assertEquals("", NavsDetector.render("Bonjour"));
+    }
+
+    /** F9c : NAVS saisi seul, séparateurs quelconques ; clé ou format invalide : vide. */
+    @Test
+    void parsesASingleNavsWithAnySeparators() {
+        assertEquals(Optional.of("756.1234.5678.97"), NavsDetector.parse(" 756.1234.5678.97 "));
+        assertEquals(Optional.of("756.1234.5678.97"), NavsDetector.parse("7561234567897"));
+        assertEquals(Optional.of("756.1234.5678.97"), NavsDetector.parse("75612-3456 78.97"));
+        assertEquals(Optional.empty(), NavsDetector.parse("756.9217.0769.80"));
+        assertEquals(Optional.empty(), NavsDetector.parse("755.1234.5678.97"));
+        assertEquals(Optional.empty(), NavsDetector.parse("756.1234.5678.97 x"));
+        assertEquals(Optional.empty(), NavsDetector.parse(null));
     }
 }

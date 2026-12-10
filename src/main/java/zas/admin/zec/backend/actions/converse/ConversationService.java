@@ -28,6 +28,7 @@ import zas.admin.zec.backend.observability.TurnUsageEvent;
 import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.entity.MessageEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 import zas.admin.zec.backend.prompts.PromptId;
@@ -70,6 +71,7 @@ public class ConversationService {
     private final PromptRegistry promptRegistry;
     private final ConversationMemory conversationMemory;
     private final ToolApprovalService toolApprovalService;
+    private final ConversationDossierRepository conversationDossierRepository;
 
     public ConversationService(ConversationRepository conversationRepository,
                                ConversationTitleRepository conversationTitleRepository,
@@ -84,7 +86,8 @@ public class ConversationService {
                                GenerationRegistry generationRegistry,
                                ToolApprovalService toolApprovalService,
                                PromptRegistry promptRegistry,
-                               ConversationMemory conversationMemory) {
+                               ConversationMemory conversationMemory,
+                               ConversationDossierRepository conversationDossierRepository) {
 
         this.conversationRepository = conversationRepository;
         this.conversationTitleRepository = conversationTitleRepository;
@@ -100,6 +103,7 @@ public class ConversationService {
         this.promptRegistry = promptRegistry;
         this.conversationMemory = conversationMemory;
         this.toolApprovalService = toolApprovalService;
+        this.conversationDossierRepository = conversationDossierRepository;
     }
 
     public List<Source> getSourcesByMessageUuid(String conversationUuid, String messageUuid) {
@@ -155,6 +159,7 @@ public class ConversationService {
         conversationTitleRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationMemory.forget(userId, conversationId);
         toolApprovalService.revokeAll(userId, conversationId);
+        conversationDossierRepository.delete(userId, conversationId);
     }
 
     public void renameConversation(String userId, String conversationId, String newTitle) {

@@ -102,6 +102,10 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   conversation : `approval_required.conversationGrantAllowed`, décision `APPROVE_FOR_CONVERSATION` (400 si le tool ne
   s'y prête pas), autorisation persistée (`tool_approval_grant`) avant de libérer l'appel et supprimée avec la
   conversation. Autorisation illisible : l'approbation est redemandée.
+- **Dossier de la conversation** (F9c, `actions/dossier`) : NAVS épinglé par l'utilisateur (`conversation_dossier`,
+  supprimé avec la conversation) sous `/api/conversations/{id}/dossier` ; personne, documents et PDF lus directement
+  auprès de zia-mcp (`McpToolProvider.callTool`, `DossierDocumentClient`), sans LLM ni approbation. Avec
+  `list_insured_documents` offert, la question est préfixée de `<conversation_dossier navs="…"/>`.
 - **Citations** (F2a) : tout extrait lu avec son contenu reçoit une référence courte par tour (`ref` de `<document>` /
   `<attachment>`, via `ToolContextKeys.citationRef` et `CitationRefs`) ; l'agent écrit `[ref]`, `CitationStreamFilter`
   le remplace par `[^n]` (numéro affiché, ordre de première citation, partagé par les extraits d'une même source) et

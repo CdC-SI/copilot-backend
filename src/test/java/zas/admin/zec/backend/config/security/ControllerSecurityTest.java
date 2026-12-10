@@ -49,6 +49,8 @@ import zas.admin.zec.backend.actions.catalog.CatalogYamlMapper;
 import zas.admin.zec.backend.actions.converse.ConversationController;
 import zas.admin.zec.backend.actions.converse.ConversationService;
 import zas.admin.zec.backend.actions.convert.SumexInvoiceToXmlTemplateService;
+import zas.admin.zec.backend.actions.dossier.DossierController;
+import zas.admin.zec.backend.actions.dossier.DossierService;
 import zas.admin.zec.backend.actions.convert.SumexInvoicesController;
 import zas.admin.zec.backend.actions.parametrize.SettingController;
 import zas.admin.zec.backend.actions.parametrize.SettingService;
@@ -132,7 +134,7 @@ class ControllerSecurityTest {
             ConversationController.class, VisualizeController.class, UserController.class,
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
-            SummarizeController.class, DocumentController.class})
+            SummarizeController.class, DocumentController.class, DossierController.class})
     @EnableConfigurationProperties(ConversationStreamProperties.class)
     static class Config {
     }
@@ -166,6 +168,7 @@ class ControllerSecurityTest {
     @MockitoBean GaimeJmsService gaimeJmsService;
     @MockitoBean UploadService uploadService;
     @MockitoBean DocumentRetentionConfigService documentRetentionConfigService;
+    @MockitoBean DossierService dossierService;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -455,6 +458,12 @@ class ControllerSecurityTest {
         list.add(upload("/api/conversations/attachments", Access.USER, pdf("files")));
         list.add(get("/api/conversations/{conversationId}/attachments", Access.USER, "c1"));
         list.add(call(HttpMethod.DELETE, "/api/conversations/attachments/{attachmentId}", Access.USER, 1));
+        list.add(get("/api/conversations/{conversationId}/dossier", Access.USER, "c1"));
+        list.add(json(HttpMethod.PUT, "/api/conversations/{conversationId}/dossier", Access.USER, "{\"navs\":\"756.1234.5678.97\"}", "c1"));
+        list.add(call(HttpMethod.DELETE, "/api/conversations/{conversationId}/dossier", Access.USER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/dossier/person", Access.USER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/dossier/documents", Access.USER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/dossier/documents/{externalId}/file", Access.USER, "c1", "e1"));
         // Feedbacks des réponses et des sources
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")
