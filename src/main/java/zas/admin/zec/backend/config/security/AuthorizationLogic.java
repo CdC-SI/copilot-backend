@@ -45,6 +45,11 @@ public class AuthorizationLogic {
         return hasAdminRole;
     }
 
+    /** Accès aux dossiers des assurés : rôle Gaime dans le jeton Blue (F9g). */
+    public boolean hasDossierAccess(Authentication authentication) {
+        return DossierAccess.granted(authentication);
+    }
+
     public boolean isExpert(Authentication authentication) {
         return hasAnyRole(authentication.getName(), Role.EXPERT, Role.ADMIN);
     }

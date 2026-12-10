@@ -13,6 +13,7 @@ import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 import zas.admin.zec.backend.config.ChatClientConfig;
 import zas.admin.zec.backend.config.properties.DocumentToolProperties;
+import zas.admin.zec.backend.config.security.DossierAccess;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository.AttachmentSummary;
@@ -141,16 +142,17 @@ public class RAGChatService extends AbstractChatService {
         // (V1a) sont découverts avec ce jeton, hors des threads non bloquants (requête HTTP à l'expiration du cache).
         return Flux.deferContextual(reactorContext -> {
             String userToken = reactorContext.getOrDefault(UserToken.CONTEXT_KEY, null);
+            boolean dossierAccess = reactorContext.getOrDefault(DossierAccess.CONTEXT_KEY, false);
             return Mono.fromCallable(() -> mcpToolProvider.toolCallbacks(userToken, question.language()))
                     .subscribeOn(Schedulers.boundedElastic())
                     .flatMapMany(mcpToolCallbacks -> answer(question, userId, conversationHistory, recorderReference,
-                            userToken, mcpToolCallbacks));
+                            userToken, dossierAccess, mcpToolCallbacks));
         });
     }
 
     private Flux<Token> answer(Question question, String userId, List<Message> conversationHistory,
                                AtomicReference<ToolCallRecorder> recorderReference, String userToken,
-                               List<ToolCallback> mcpToolCallbacks) {
+                               boolean dossierAccess, List<ToolCallback> mcpToolCallbacks) {
         // Liste partagée (thread-safe) que le tool alimentera lors d'un éventuel appel.
         List<Document> retrievedDocuments = new CopyOnWriteArrayList<>();
 
@@ -206,9 +208,12 @@ public class RAGChatService extends AbstractChatService {
                     userId, question.conversationId(), question.query(), question.workspace());
         }
 
-        // F9a : l'outil des documents d'un assuré n'est offert que si zia-mcp le publie ; ses règles et le bloc
-        // <detected_navs> n'accompagnent que les tours où il l'est.
+        // F9a : l'outil des documents d'un assuré n'est offert que si zia-mcp le publie, et (F9g) à un utilisateur ayant
+        // un rôle Gaime ; ses règles et le bloc <detected_navs> n'accompagnent que les tours où il l'est.
         ToolCallback[] turnTools = turnToolCallbacks(mcpToolCallbacks);
+        if (!dossierAccess) {
+            turnTools = without(turnTools, INSURED_DOCUMENTS_TOOL);
+        }
         boolean insuredDocumentsTool = offers(turnTools, INSURED_DOCUMENTS_TOOL);
         // F9e : la lecture d'un document part d'un external_id de la liste : sans la liste, ni l'outil ni ses règles.
         boolean documentReadingTool = insuredDocumentsTool && offers(turnTools, INSURED_DOCUMENT_READING_TOOL);

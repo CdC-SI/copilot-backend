@@ -21,6 +21,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import reactor.core.publisher.Flux;
 import reactor.util.context.Context;
 import zas.admin.zec.backend.config.ChatClientConfig;
+import zas.admin.zec.backend.config.security.DossierAccess;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.rag.TurnCitations;
 import zas.admin.zec.backend.rag.token.WorkspaceToken;
@@ -287,7 +288,7 @@ class RAGChatServiceTest {
                 .map(RAGChatServiceTest::chunk));
 
         service.answer(question(""), "user-1", HISTORY)
-                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "Bearer jwt"))
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "Bearer jwt", DossierAccess.CONTEXT_KEY, true))
                 .collectList().block(Duration.ofSeconds(10));
 
         var names = ((ToolCallingChatOptions) sentPrompt().getOptions()).getToolCallbacks().stream()
@@ -314,7 +315,7 @@ class RAGChatServiceTest {
 
         var tokens = service.answer(new Question(query, "de", "", "DETAILED", "COMPLETE", "conv", true, null),
                         "user-1", HISTORY)
-                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******", DossierAccess.CONTEXT_KEY, true))
                 .collectList().block(Duration.ofSeconds(10));
 
         Prompt prompt = sentPrompt();
@@ -350,6 +351,34 @@ class RAGChatServiceTest {
         assertFalse(text(prompt, MessageType.SYSTEM).contains("list_insured_documents"));
     }
 
+    /**
+     * F9g : sans rôle Gaime dans le jeton Blue, les outils des dossiers publiés par zia-mcp ne sont pas offerts, ni
+     * leurs règles, ni le dossier épinglé, ni les NAVS de la question.
+     */
+    @Test
+    void withoutDossierAccessTheInsuredDocumentToolsAreNotOffered() {
+        var tools = List.of(mcpTool("list_insured_documents"), mcpTool("read_insured_document"));
+        when(mcpToolProvider.toolCallbacks("******", "fr")).thenReturn(tools);
+        when(dossierRepository.findNavs("user-1", "conv")).thenReturn(Optional.of("756.1234.5678.97"));
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        service.answer(new Question("Documents de 756.1234.5678.97 ?", "fr", "", "DETAILED", "COMPLETE", "conv", true,
+                        null), "user-1", HISTORY)
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        var names = ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .map(c -> c.getToolDefinition().name()).toList();
+        assertFalse(names.contains("list_insured_documents"), names.toString());
+        assertFalse(names.contains("read_insured_document"), names.toString());
+        assertFalse(text(prompt, MessageType.SYSTEM).contains("list_insured_documents"));
+        assertFalse(text(prompt, MessageType.USER).contains("<detected_navs>"));
+        assertFalse(text(prompt, MessageType.USER).contains("<conversation_dossier"));
+    }
+
     /** F9c : le dossier épinglé à la conversation est annoncé avant les NAVS de la question. */
     @Test
     void insuredDocumentsToolAnnouncesTheDossierPinnedToTheConversation() {
@@ -364,6 +393,7 @@ class RAGChatServiceTest {
         String query = "Et pour 756.9217.0769.80 ?";
 
         service.answer(new Question(query, "fr", "", "DETAILED", "COMPLETE", "conv", true, null), "user-1", HISTORY)
+                .contextWrite(Context.of(DossierAccess.CONTEXT_KEY, true))
                 .collectList().block(Duration.ofSeconds(10));
 
         assertTrue(text(sentPrompt(), MessageType.USER).endsWith("""
@@ -387,7 +417,7 @@ class RAGChatServiceTest {
 
         var tokens = service.answer(new Question("Riassumi la decisione", "it", "", "DETAILED", "COMPLETE", "conv",
                         true, null), "user-1", HISTORY)
-                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******", DossierAccess.CONTEXT_KEY, true))
                 .collectList().block(Duration.ofSeconds(10));
 
         assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "it").render("response_format", "COMPLETE").strip()
@@ -410,7 +440,7 @@ class RAGChatServiceTest {
                 .map(RAGChatServiceTest::chunk));
 
         service.answer(question(""), "user-1", HISTORY)
-                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******"))
+                .contextWrite(Context.of(UserToken.CONTEXT_KEY, "******", DossierAccess.CONTEXT_KEY, true))
                 .collectList().block(Duration.ofSeconds(10));
 
         Prompt prompt = sentPrompt();

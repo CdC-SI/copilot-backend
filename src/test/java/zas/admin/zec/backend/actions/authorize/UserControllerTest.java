@@ -8,6 +8,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -67,7 +69,21 @@ class UserControllerTest {
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.roles[0]").value("USER"))
                 .andExpect(jsonPath("$.roles[1]").value("ADMIN"))
-                .andExpect(jsonPath("$.internalUser").value(true));
+                .andExpect(jsonPath("$.internalUser").value(true))
+                .andExpect(jsonPath("$.features").isEmpty());
+    }
+
+    /** F9g : un rôle Gaime dans le jeton Blue annonce l'accès aux dossiers des assurés. */
+    @Test
+    void authenticated_zasUserWithGaimeRole_hasDossierFeature() throws Exception {
+        when(userService.getByUsername("jdoe")).thenReturn(
+                new User("jdoe", "Jane", "Doe", UserStatus.ACTIVE, List.of(Role.USER), List.of(), false));
+        var gaime = new SimpleGrantedAuthority(
+                "cn=GAIME_USER,ou=DEV,ou=ZAS_840_Gaime,ou=ZAS_800_Applications,ou=Other,ou=Groups,dc=zas,dc=admin,dc=ch");
+
+        mvc.perform(get("/api/users/authenticated").principal(zasUser(List.of(gaime))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.features[0]").value("DOSSIER"));
     }
 
     @Test
@@ -182,7 +198,11 @@ class UserControllerTest {
     }
 
     private static ZasUser zasUser() {
+        return zasUser(List.of());
+    }
+
+    private static ZasUser zasUser(List<GrantedAuthority> authorities) {
         var jwt = Jwt.withTokenValue("t").header("alg", "none").claim("sub", "jdoe").build();
-        return new ZasUser(jwt, List.of(), "jdoe", "Jeanne", "Dupont", "JDU");
+        return new ZasUser(jwt, authorities, "jdoe", "Jeanne", "Dupont", "JDU");
     }
 }

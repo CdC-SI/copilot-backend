@@ -523,7 +523,7 @@ class ConversationStreamIT {
 
     private static String blueToken() {
         return Jwts.builder()
-                .subject("{\"userUID\":\"%s\",\"firstname\":\"Test\",\"lastname\":\"Test\",\"visa\":\"TST\",\"roles\":[]}"
+                .subject("{\"userUID\":\"%s\",\"firstname\":\"Test\",\"lastname\":\"Test\",\"visa\":\"TST\",\"roles\":[\"cn=GAIME_USER,ou=DEV,ou=ZAS_840_Gaime,ou=ZAS_800_Applications\"]}"
                         .formatted(USERNAME))
                 .expiration(Date.from(Instant.now().plus(1, ChronoUnit.HOURS)))
                 .signWith(BLUE_KEYS.getPrivate(), Jwts.SIG.RS512)

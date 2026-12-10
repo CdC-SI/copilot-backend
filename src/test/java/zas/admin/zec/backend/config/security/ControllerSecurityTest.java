@@ -181,6 +181,8 @@ class ControllerSecurityTest {
         UNREGISTERED("unregistered", null, false, true),
         USER("user", List.of(Role.USER), false, true),
         INTERNAL_USER("internal", List.of(Role.USER), true, true),
+        /** Utilisateur dont le jeton Blue porte un rôle Gaime : accès aux dossiers des assurés (F9g). */
+        GAIME_USER("gaime", List.of(Role.USER), false, true),
         EXPERT("expert", List.of(Role.USER, Role.EXPERT), false, true),
         TRANSLATOR("translator", List.of(Role.USER, Role.TRANSLATOR), false, true),
         ADMIN("admin", List.of(Role.USER, Role.ADMIN), false, true),
@@ -200,6 +202,10 @@ class ControllerSecurityTest {
             this.blueToken = blueToken;
         }
 
+        boolean gaime() {
+            return this == GAIME_USER;
+        }
+
         boolean has(Role role) {
             return roles != null && this != INACTIVE_ADMIN && roles.contains(role);
         }
@@ -210,6 +216,7 @@ class ControllerSecurityTest {
         AUTHENTICATED(p -> true),
         USER(p -> p.has(Role.USER)),
         ZAS_USER(p -> p.blueToken && p.has(Role.USER)),
+        DOSSIER(p -> p.gaime() && p.has(Role.USER)),
         INTERNAL_USER(p -> p.internal),
         EXPERT(p -> p.has(Role.EXPERT) || p.has(Role.ADMIN)),
         TRANSLATOR(p -> p.has(Role.TRANSLATOR) || p.has(Role.ADMIN)),
@@ -393,14 +400,16 @@ class ControllerSecurityTest {
             return builder;
         }
         if (persona.blueToken) {
-            return builder.header("blue", "Bearer " + blueToken(persona.username));
+            return builder.header("blue", "Bearer " + blueToken(persona.username, persona.gaime() ? GAIME_ROLES : "[]"));
         }
         return builder.with(authentication(new TestingAuthenticationToken(persona.username, null, "ROLE_USER")));
     }
 
-    private static String blueToken(String username) {
+    private static final String GAIME_ROLES = "[\"cn=GAIME_USER,ou=DEV,ou=ZAS_840_Gaime,ou=ZAS_800_Applications,ou=Other,ou=Groups,dc=zas,dc=admin,dc=ch\"]";
+
+    private static String blueToken(String username, String roles) {
         return Jwts.builder()
-                .subject("{\"userUID\":\"%s\",\"firstname\":\"Prénom\",\"lastname\":\"Nom\",\"visa\":\"VIS\",\"roles\":[]}".formatted(username))
+                .subject("{\"userUID\":\"%s\",\"firstname\":\"Prénom\",\"lastname\":\"Nom\",\"visa\":\"VIS\",\"roles\":%s}".formatted(username, roles))
                 .expiration(Date.from(Instant.now().plus(5, ChronoUnit.MINUTES)))
                 .signWith(BLUE_KEYS.getPrivate(), Jwts.SIG.RS512)
                 .compact();
@@ -458,12 +467,12 @@ class ControllerSecurityTest {
         list.add(upload("/api/conversations/attachments", Access.USER, pdf("files")));
         list.add(get("/api/conversations/{conversationId}/attachments", Access.USER, "c1"));
         list.add(call(HttpMethod.DELETE, "/api/conversations/attachments/{attachmentId}", Access.USER, 1));
-        list.add(get("/api/conversations/{conversationId}/dossier", Access.USER, "c1"));
-        list.add(json(HttpMethod.PUT, "/api/conversations/{conversationId}/dossier", Access.USER, "{\"navs\":\"756.1234.5678.97\"}", "c1"));
-        list.add(call(HttpMethod.DELETE, "/api/conversations/{conversationId}/dossier", Access.USER, "c1"));
-        list.add(get("/api/conversations/{conversationId}/dossier/person", Access.USER, "c1"));
-        list.add(get("/api/conversations/{conversationId}/dossier/documents", Access.USER, "c1"));
-        list.add(get("/api/conversations/{conversationId}/dossier/documents/{externalId}/file", Access.USER, "c1", "e1"));
+        list.add(get("/api/conversations/{conversationId}/dossier", Access.DOSSIER, "c1"));
+        list.add(json(HttpMethod.PUT, "/api/conversations/{conversationId}/dossier", Access.DOSSIER, "{\"navs\":\"756.1234.5678.97\"}", "c1"));
+        list.add(call(HttpMethod.DELETE, "/api/conversations/{conversationId}/dossier", Access.DOSSIER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/dossier/person", Access.DOSSIER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/dossier/documents", Access.DOSSIER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/dossier/documents/{externalId}/file", Access.DOSSIER, "c1", "e1"));
         // Feedbacks des réponses et des sources
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")

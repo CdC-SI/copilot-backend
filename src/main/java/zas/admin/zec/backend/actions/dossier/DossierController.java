@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import zas.admin.zec.backend.actions.authorize.UserService;
-import zas.admin.zec.backend.config.security.RequireUser;
+import zas.admin.zec.backend.config.security.RequireDossierAccess;
 import zas.admin.zec.backend.config.security.UserToken;
 import zas.admin.zec.backend.observability.CorrelationId;
 import zas.admin.zec.backend.tools.mcp.McpToolProvider.RequestHeaders;
@@ -33,10 +33,11 @@ import java.util.Map;
  *   <li>{@code GET /documents/{externalId}/file} : PDF en ligne ({@code nosniff}, {@code CSP: sandbox},
  *       {@code no-store}).</li>
  * </ul>
- * Sans dossier : 404 ; zia-mcp désactivé ou en échec : 503 (voir {@link DossierException}).
+ * Sans dossier : 404 ; zia-mcp désactivé ou en échec : 503 (voir {@link DossierException}). Réservé aux utilisateurs
+ * ayant un rôle Gaime (F9g, 403 sinon).
  */
 @RestController
-@RequireUser
+@RequireDossierAccess
 @RequestMapping("/api/conversations/{conversationId}/dossier")
 public class DossierController {
 

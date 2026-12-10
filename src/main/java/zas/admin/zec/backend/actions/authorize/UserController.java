@@ -1,5 +1,6 @@
 package zas.admin.zec.backend.actions.authorize;
 
+import zas.admin.zec.backend.config.security.DossierAccess;
 import zas.admin.zec.backend.config.security.ZasUser;
 import ch.admin.zas.jweb.securityevents.core.utils.OPDOOperation;
 import jakarta.validation.Valid;
@@ -111,7 +112,8 @@ public class UserController {
         }
         securityLogging.log("Accès au profil utilisateur", OPDOOperation.READING,
                 List.of(OpdoPersonalData.builder().field("firstName", profile.firstName()).field("lastName", profile.lastName()).build()));
-        return ResponseEntity.ok(profile);
+        return ResponseEntity.ok(profile.withFeatures(
+                DossierAccess.granted(authentication) ? List.of(DossierAccess.FEATURE) : List.of()));
     }
 
     @PostMapping()

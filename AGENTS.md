@@ -107,6 +107,9 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   auprès de zia-mcp (`McpToolProvider.callTool`, `DossierDocumentClient`), sans LLM ni approbation. Avec
   `list_insured_documents` offert, la question est préfixée de `<conversation_dossier navs="…"/>`. Les titres
   (`GET /api/conversations/titles`) portent `navs` (omis sans dossier) : le front en déduit son mode Dossier (F9f).
+  Accès (F9g) : rôle Gaime dans le jeton Blue (`DossierAccess`, DN contenant `ou=ZAS_840_Gaime,ou=ZAS_800_Applications`) ;
+  sinon `/dossier/**` répond 403 (`@RequireDossierAccess`), les outils Gaime ne sont pas offerts à l'agent et
+  `/api/users/authenticated` n'annonce pas `features: ["DOSSIER"]`.
 - **Citations** (F2a) : tout extrait lu avec son contenu reçoit une référence courte par tour (`ref` de `<document>` /
   `<attachment>`, via `ToolContextKeys.citationRef` et `CitationRefs`) ; l'agent écrit `[ref]`, `CitationStreamFilter`
   le remplace par `[^n]` (numéro affiché, ordre de première citation, partagé par les extraits d'une même source) et
