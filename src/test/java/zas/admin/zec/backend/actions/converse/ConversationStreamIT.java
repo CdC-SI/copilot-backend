@@ -412,6 +412,8 @@ class ConversationStreamIT {
 
         stream.close();
         var resumed = new SseStream(http, resumeRequest(conversationId, messageId, first.id()));
+        // La génération ne se termine qu'une fois la reprise acceptée (sinon 404 légitime).
+        assertEquals(200, resumed.status());
         release.countDown();
 
         var rest = resumed.next(ChatStreamEvent.TEXT_DELTA);
@@ -653,6 +655,11 @@ class ConversationStreamIT {
                     return event;
                 }
             }
+        }
+
+        /** Statut HTTP, dès réception des en-têtes. */
+        int status() throws Exception {
+            return status.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
         }
 
         /** Déconnexion du client : la connexion est fermée. */

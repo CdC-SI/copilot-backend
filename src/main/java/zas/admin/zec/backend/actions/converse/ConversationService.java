@@ -129,12 +129,13 @@ public class ConversationService {
     }
 
     public Conversation getByConversationIdAndUserId(String conversationId, String userId) {
-        // Une réponse interrompue en cours d'enregistrement fait partie de l'historique renvoyé.
-        generationRegistry.awaitSaved(userId, conversationId);
-        // Lue avant l'historique : une réponse enregistrée entre-temps y figure aussi, jamais ni l'un ni l'autre.
+        // Lue avant d'attendre les enregistrements : une réponse passée entre-temps à l'enregistrement figure alors dans
+        // l'historique (la reprise renvoie 404, le client relit la conversation), jamais ni l'une ni l'autre.
         var generation = generationRegistry.streaming(userId, conversationId)
                 .map(GenerationRegistry.Generation::toActiveGeneration)
                 .orElse(null);
+        // Une réponse en cours d'enregistrement fait partie de l'historique renvoyé.
+        generationRegistry.awaitSaved(userId, conversationId);
         List<Message> messages = getConversationHistory(conversationId, userId, Limit.unlimited());
         List<Attachment> attachments = getAttachmentsForConversation(conversationId, userId);
         return new Conversation(conversationId, userId, messages, attachments, generation);
@@ -162,6 +163,10 @@ public class ConversationService {
     }
 
     public void delete(String userId, String conversationId) {
+        // T6 : une génération détachée enregistrerait son échange après la suppression ; elle est arrêtée et attendue.
+        var generations = generationRegistry.stopAll(userId, conversationId);
+        toolApprovalService.cancelAll(userId, conversationId);
+        generationRegistry.awaitFinished(generations);
         cancelPendingJobs(userId, attachmentRepository.findPendingJobIdsByConversation(userId, conversationId));
         attachmentRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationRepository.deleteByUserIdAndConversationId(userId, conversationId);

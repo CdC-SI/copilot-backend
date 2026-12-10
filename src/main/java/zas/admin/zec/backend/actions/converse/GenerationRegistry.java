@@ -223,6 +223,28 @@ public class GenerationRegistry {
     }
 
     /**
+     * Suppression de la conversation : demande l'arrêt de ses générations en cours de production.
+     *
+     * @return les générations de la conversation, à attendre par {@link #awaitFinished}
+     */
+    public List<Generation> stopAll(String userId, String conversationId) {
+        var current = generationsOf(userId, conversationId);
+        current.forEach(g -> stop(g.messageId, userId, conversationId));
+        return current;
+    }
+
+    /**
+     * Attend (borné) la fin des générations : leur échange est enregistré.
+     *
+     * @throws ConversationConflictException {@code GENERATION_IN_PROGRESS} si l'une ne s'est pas terminée à temps
+     */
+    public void awaitFinished(List<Generation> generations) {
+        if (!await(generations, System.nanoTime() + saveTimeout.toNanos())) {
+            throw new ConversationConflictException(ConversationConflictException.GENERATION_IN_PROGRESS);
+        }
+    }
+
+    /**
      * Attend (borné) la fin des enregistrements en cours sur la conversation ; les réponses encore produites ne sont pas attendues.
      *
      * @throws ConversationConflictException {@code GENERATION_IN_PROGRESS} si un enregistrement ne s'est pas terminé à temps

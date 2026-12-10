@@ -44,6 +44,22 @@ class GenerationRegistryTest {
     }
 
     @Test
+    @DisplayName("T6 : stopAll arrête les générations de la conversation ; awaitFinished attend leur fin (409 au-delà)")
+    void stopAll_and_awaitFinished() {
+        var streaming = registry.begin("m1", USER, on(CONVERSATION));
+        registry.begin("m2", USER, on("other"));
+
+        var stopped = registry.stopAll(USER, CONVERSATION);
+
+        assertEquals(List.of(streaming), stopped);
+        assertTrue(streaming.stopRequested());
+        var conflict = assertThrows(ConversationConflictException.class, () -> registry.awaitFinished(stopped));
+        assertEquals(ConversationConflictException.GENERATION_IN_PROGRESS, conflict.getCode());
+        registry.finish(streaming);
+        assertDoesNotThrow(() -> registry.awaitFinished(stopped));
+    }
+
+    @Test
     @DisplayName("T6 : génération retrouvée pour son propriétaire, exposée tant qu'elle produit sa réponse")
     void find_and_streaming() {
         var generation = registry.begin("m1", USER, on(CONVERSATION));

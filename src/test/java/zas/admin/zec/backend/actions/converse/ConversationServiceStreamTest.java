@@ -166,8 +166,9 @@ class ConversationServiceStreamTest {
 
     @Test
     @DisplayName("nouvelle conversation : titre provisoire avant done, titre généré après done, puis fin du flux")
-    void newConversation_generatesTitleAfterDone() {
-        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.just(text("Réponse")));
+    void newConversation_generatesTitleAfterDone() throws Exception {
+        Sinks.Many<Token> llm = Sinks.many().unicast().onBackpressureBuffer();
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(llm.asFlux());
         when(titleRepository.insertIfAbsent(eq(USER), eq(CONVERSATION), eq("Question ?"), any(), any())).thenReturn(1);
         when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
             assertEquals(ChatStreamEvent.DONE, emitted.getLast().type());
@@ -176,10 +177,31 @@ class ConversationServiceStreamTest {
         var title = new ConversationTitleEntity();
         when(titleRepository.findByUserIdAndConversationId(USER, CONVERSATION)).thenReturn(Optional.of(title));
 
-        var output = stream(question(null)).doOnNext(emitted::add).collectList().block(ASYNC);
+        // Collecteur abonné avant la fin de la réponse : il reçoit done avant la génération du titre.
+        var collected = stream(question(null)).doOnNext(emitted::add).collectList().toFuture();
+        llm.tryEmitNext(text("Réponse"));
+        llm.tryEmitComplete();
+        var output = collected.get(ASYNC.toMillis(), TimeUnit.MILLISECONDS);
 
         assertEquals(ChatStreamEvent.DONE, output.getLast().type());
         assertEquals("Titre", title.getTitle());
+    }
+
+    @Test
+    @DisplayName("T6 : suppression de la conversation : génération arrêtée et échange enregistré avant la suppression")
+    void delete_stopsAndAwaitsTheGeneration() {
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.never());
+        var pending = approvals.open(USER, CONVERSATION);
+        stream(question(null)).subscribe(emitted::add);
+        verify(chatService, timeout(ASYNC.toMillis())).answer(any(), any(), any());
+
+        service.delete(USER, CONVERSATION);
+
+        var inOrder = inOrder(conversationRepository);
+        inOrder.verify(conversationRepository, times(2)).save(any(MessageEntity.class));
+        inOrder.verify(conversationRepository).deleteByUserIdAndConversationId(USER, CONVERSATION);
+        assertEquals(ToolApprovalService.Decision.CANCELLED, approvals.await(pending.approvalId()));
+        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, on(CONVERSATION))));
     }
 
     @Test
