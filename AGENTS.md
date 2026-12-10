@@ -105,7 +105,8 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
 - **Dossier de la conversation** (F9c, `actions/dossier`) : NAVS épinglé par l'utilisateur (`conversation_dossier`,
   supprimé avec la conversation) sous `/api/conversations/{id}/dossier` ; personne, documents et PDF lus directement
   auprès de zia-mcp (`McpToolProvider.callTool`, `DossierDocumentClient`), sans LLM ni approbation. Avec
-  `list_insured_documents` offert, la question est préfixée de `<conversation_dossier navs="…"/>`.
+  `list_insured_documents` offert, la question est préfixée de `<conversation_dossier navs="…"/>`. Les titres
+  (`GET /api/conversations/titles`) portent `navs` (omis sans dossier) : le front en déduit son mode Dossier (F9f).
 - **Citations** (F2a) : tout extrait lu avec son contenu reçoit une référence courte par tour (`ref` de `<document>` /
   `<attachment>`, via `ToolContextKeys.citationRef` et `CitationRefs`) ; l'agent écrit `[ref]`, `CitationStreamFilter`
   le remplace par `[^n]` (numéro affiché, ordre de première citation, partagé par les extraits d'une même source) et

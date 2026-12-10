@@ -116,10 +116,14 @@ public class ConversationService {
                 .orElse(List.of());
     }
 
+    /** Titres de l'utilisateur, avec le NAVS du dossier épinglé à la conversation (mode Dossier du front, F9f). */
     public List<ConversationTitle> getTitlesByUserId(String userId) {
+        var navsByConversation = conversationDossierRepository.findNavsByConversation(userId);
         return conversationTitleRepository.findByUserIdOrderByTimestamp(userId)
                 .stream()
-                .map(title -> new ConversationTitle(title.getTitle(), title.getUserId(), title.getConversationId(), title.getConversationType(), title.getTimestamp()))
+                .map(title -> new ConversationTitle(title.getTitle(), title.getUserId(), title.getConversationId(),
+                        title.getConversationType(), title.getTimestamp(),
+                        navsByConversation.get(title.getConversationId())))
                 .toList();
     }
 
