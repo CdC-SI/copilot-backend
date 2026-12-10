@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.context.ContextView;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
 import zas.admin.zec.backend.actions.upload.UploadService;
 import zas.admin.zec.backend.actions.upload.validation.UploadErrorCode;
@@ -128,11 +129,16 @@ public class ConversationService {
     }
 
     public Conversation getByConversationIdAndUserId(String conversationId, String userId) {
-        // Une réponse interrompue en cours d'enregistrement fait partie de l'historique renvoyé.
+        // Lue avant d'attendre les enregistrements : une réponse passée entre-temps à l'enregistrement figure alors dans
+        // l'historique (la reprise renvoie 404, le client relit la conversation), jamais ni l'une ni l'autre.
+        var generation = generationRegistry.streaming(userId, conversationId)
+                .map(GenerationRegistry.Generation::toActiveGeneration)
+                .orElse(null);
+        // Une réponse en cours d'enregistrement fait partie de l'historique renvoyé.
         generationRegistry.awaitSaved(userId, conversationId);
         List<Message> messages = getConversationHistory(conversationId, userId, Limit.unlimited());
         List<Attachment> attachments = getAttachmentsForConversation(conversationId, userId);
-        return new Conversation(conversationId, userId, messages, attachments);
+        return new Conversation(conversationId, userId, messages, attachments, generation);
     }
 
     public void initConversation(String userId, String conversationId, List<FAQMessage> messages) {
@@ -157,6 +163,10 @@ public class ConversationService {
     }
 
     public void delete(String userId, String conversationId) {
+        // T6 : une génération détachée enregistrerait son échange après la suppression ; elle est arrêtée et attendue.
+        var generations = generationRegistry.stopAll(userId, conversationId);
+        toolApprovalService.cancelAll(userId, conversationId);
+        generationRegistry.awaitFinished(generations);
         cancelPendingJobs(userId, attachmentRepository.findPendingJobIdsByConversation(userId, conversationId));
         attachmentRepository.deleteByUserIdAndConversationId(userId, conversationId);
         conversationRepository.deleteByUserIdAndConversationId(userId, conversationId);
@@ -178,20 +188,40 @@ public class ConversationService {
     /**
      * Flux de réponse typé (T1) : {@code start}, contenu, puis {@code done} une fois l'échange enregistré (ou
      * {@code error}). Le titre d'une nouvelle conversation est généré après {@code done}, avant la fin du flux.
+     * <p>
+     * T6 : la génération est lancée ici, détachée du client ; le flux renvoyé la lit depuis son premier événement. Une
+     * déconnexion n'interrompt pas la génération, qui se poursuit jusqu'à l'enregistrement ; le client reprend le flux
+     * par {@link #resumeAnswer}.
+     *
+     * @param context contexte Reactor de la requête (jeton Blue, droits), transmis à la génération
      */
-    public Flux<ChatStreamEvent> streamAnswer(Question question, String userId) {
+    public Flux<GenerationRegistry.Event> streamAnswer(Question question, String userId, ContextView context) {
         String assistantMessageId = UUID.randomUUID().toString();
         // F3b : une seule génération à la fois par conversation ; les enregistrements en cours sont attendus avant de
         // relire l'historique. Refus (409) levé ici, avant l'ouverture du flux.
-        var generation = generationRegistry.begin(assistantMessageId, userId, question.conversationId());
+        var generation = generationRegistry.begin(assistantMessageId, userId, question);
         // Horodatage capturé après l'enregistrement de l'échange précédent : l'ordre de l'historique est préservé.
         var timestamp = LocalDateTime.now();
+        Flux<ChatStreamEvent> events;
         try {
-            return streamAnswer(question, userId, timestamp, generation);
+            events = streamAnswer(question, userId, timestamp, generation);
         } catch (RuntimeException e) {
             generationRegistry.finish(generation);
             throw e;
         }
+        // contextCapture : l'identifiant de corrélation (MDC) du thread de la requête suit la génération.
+        generation.publish(events.contextWrite(context).contextCapture());
+        return generation.events(-1);
+    }
+
+    /**
+     * T6 : reprise du flux d'une génération après l'événement {@code lastEventId} ({@code -1} : depuis le début).
+     *
+     * @return vide si la génération est inconnue, terminée (réponse enregistrée) ou d'un autre utilisateur
+     */
+    public Optional<Flux<GenerationRegistry.Event>> resumeAnswer(String userId, String conversationId, String messageId,
+                                                                 long lastEventId) {
+        return generationRegistry.find(messageId, userId, conversationId).map(g -> g.events(lastEventId));
     }
 
     private Flux<ChatStreamEvent> streamAnswer(Question question, String userId, LocalDateTime timestamp,
@@ -203,7 +233,7 @@ public class ConversationService {
         // Sources citées pendant le flux (F2a) : conservées même si le tour s'arrête avant les sources de fin (Stop).
         Map<Integer, Source> citedSources = new ConcurrentHashMap<>();
         Set<String> suggestions = ConcurrentHashMap.newKeySet();
-        // Garantit un seul enregistrement de l'échange (fin normale, Stop OU déconnexion) ; pris aussi en cas d'erreur
+        // Garantit un seul enregistrement de l'échange (fin normale ou Stop) ; pris aussi en cas d'erreur
         // pour qu'aucun enregistrement n'ait lieu (l'éventuel échange remplacé est alors conservé).
         AtomicBoolean persisted = new AtomicBoolean(false);
 
@@ -235,7 +265,7 @@ public class ConversationService {
         return getTokenStream(question, userId, conversationType, replacedTurn, toolCallRecorder)
                 .doOnSubscribe(ignored -> generation.markSubscribed())
                 // L'annulation de l'appel LLM ferme le flux du SDK OpenAI, ce qui bloque tant que le thread de lecture
-                // n'a rien reçu (LLM muet) : elle est faite hors du thread qui l'émet (requête Stop, déconnexion), pour
+                // n'a rien reçu (LLM muet) : elle est faite hors du thread qui l'émet (requête Stop), pour
                 // que le Stop réponde et que done {interrupted: true} parte immédiatement.
                 .cancelOn(Schedulers.boundedElastic())
                 // Stop (endpoint) : la production s'arrête (annulation de l'appel LLM) et le flux continue
@@ -289,7 +319,7 @@ public class ConversationService {
                     var exchange = new StreamedExchange(assistantMessage.toString(), savedSources(sources, citedSources),
                             List.copyOf(suggestions), workspace.get(),
                             traceForSave(turnTrace, toolCallRecorder, promptVersions), turnUsage.get());
-                    // suppressCancel : une déconnexion pendant l'enregistrement ne l'annule pas.
+                    // suppressCancel : l'enregistrement n'est jamais annulé une fois lancé.
                     // done n'est émis qu'après le commit (et la sortie du registre).
                     return Mono.fromFuture(saveAsync(generation, () -> saveExchange(question, userId, assistantMessageId,
                                     exchange, timestamp, conversationType, interrupted, replacedMessageIds)), true)
@@ -314,31 +344,7 @@ public class ConversationService {
                     }
                     return Mono.fromFuture(generateTitleAsync(question, userId, answer), true)
                             .then(Mono.<ChatStreamEvent>empty());
-                }))
-                // Déconnexion du client (navigation, abort) : l'annulation remonte jusqu'à l'appel LLM ; la question
-                // et la réponse partielle déjà streamée sont enregistrées (réponse marquée interrompue), une seule fois.
-                .doOnCancel(() -> {
-                    if (!persisted.compareAndSet(false, true)) {
-                        return;
-                    }
-                    // Un tool en attente d'approbation ne bloque pas au-delà de la déconnexion.
-                    toolApprovalService.cancelAll(userId, question.conversationId());
-                    generationRegistry.saving(generation);
-                    var exchange = new StreamedExchange(assistantMessage.toString(), savedSources(sources, citedSources),
-                            List.copyOf(suggestions), workspace.get(),
-                            traceForSave(turnTrace, toolCallRecorder, promptVersions), turnUsage.get());
-                    saveAsync(generation, () -> saveExchange(question, userId, assistantMessageId, exchange, timestamp,
-                            conversationType, true, replacedMessageIds))
-                            .thenCompose(newConversation -> newConversation
-                                    ? generateTitleAsync(question, userId, exchange.answer())
-                                    : CompletableFuture.completedFuture(null))
-                            .whenComplete((ignored, err) -> {
-                                if (err != null) {
-                                    log.error("Enregistrement de la réponse interrompue impossible (conversation {})",
-                                            question.conversationId(), err);
-                                }
-                            });
-                });
+                }));
     }
 
     /** Arrête la génération en cours (Stop) ; {@code false} si elle est inconnue, terminée ou d'un autre utilisateur. */

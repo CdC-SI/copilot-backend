@@ -9,6 +9,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import reactor.core.publisher.Flux;
+import reactor.util.context.Context;
 import tools.jackson.databind.json.JsonMapper;
 import zas.admin.zec.backend.actions.authorize.UserService;
 import zas.admin.zec.backend.config.properties.ConversationStreamProperties;
@@ -105,13 +106,32 @@ public class ConversationController {
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> askQuestion(@ModelAttribute Question question, Authentication authentication) {
         var userUuid = userService.getUuid(authentication.getName());
-        String userToken = UserToken.bearer(authentication);
-        boolean dossierAccess = DossierAccess.granted(authentication);
-        var events = conversationService.streamAnswer(question.withDefaults(), userUuid)
-                .map(ConversationController::toServerSentEvent);
+        var context = UserToken.with(Context.empty(), UserToken.bearer(authentication))
+                .put(DossierAccess.CONTEXT_KEY, DossierAccess.granted(authentication));
+        return toServerSentEvents(conversationService.streamAnswer(question.withDefaults(), userUuid, context));
+    }
+
+    /**
+     * T6 : reprise du flux d'une génération après une déconnexion. Les événements d'identifiant supérieur à
+     * {@code Last-Event-ID} (tous sans cet en-tête) sont renvoyés, puis le flux suit la génération jusqu'à sa fin.
+     *
+     * @return 404 si la génération est inconnue, d'un autre utilisateur ou terminée (réponse enregistrée : la relire
+     * avec la conversation)
+     */
+    @GetMapping(path = "/{conversationId}/generations/{messageId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<Flux<ServerSentEvent<String>>> resumeGeneration(
+            @PathVariable String conversationId, @PathVariable String messageId,
+            @RequestHeader(name = "Last-Event-ID", required = false) Long lastEventId, Authentication authentication) {
+        var userUuid = userService.getUuid(authentication.getName());
+        return conversationService.resumeAnswer(userUuid, conversationId, messageId, lastEventId == null ? -1 : lastEventId)
+                .map(events -> ResponseEntity.ok(toServerSentEvents(events)))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    private Flux<ServerSentEvent<String>> toServerSentEvents(Flux<GenerationRegistry.Event> events) {
         // La gateway coupe une connexion inactive (30 s) : le flux peut se taire plus longtemps (approbation, LLM).
-        return SseHeartbeat.withHeartbeat(events, streamProperties.heartbeatInterval())
-                .contextWrite(context -> UserToken.with(context, userToken).put(DossierAccess.CONTEXT_KEY, dossierAccess));
+        return SseHeartbeat.withHeartbeat(events.map(ConversationController::toServerSentEvent),
+                streamProperties.heartbeatInterval());
     }
 
     /**
@@ -152,9 +172,12 @@ public class ConversationController {
         };
     }
 
-    /** T1 : {@code event: <type>} et {@code data: <json>}. */
-    static ServerSentEvent<String> toServerSentEvent(ChatStreamEvent event) {
-        return ServerSentEvent.builder(JSON.writeValueAsString(event.data())).event(event.type()).build();
+    /** T1 : {@code event: <type>} et {@code data: <json>} ; T6 : {@code id: <rang de l'événement>}. */
+    static ServerSentEvent<String> toServerSentEvent(GenerationRegistry.Event event) {
+        return ServerSentEvent.builder(JSON.writeValueAsString(event.event().data()))
+                .id(Long.toString(event.id()))
+                .event(event.event().type())
+                .build();
     }
 
     @GetMapping("/{conversationId}/attachments/{attachmentId}")

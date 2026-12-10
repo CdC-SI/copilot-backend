@@ -22,6 +22,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
+import reactor.util.context.Context;
 import zas.admin.zec.backend.prompts.PromptRegistry;
 import zas.admin.zec.backend.config.ChatClientConfig;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
@@ -66,6 +68,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -126,7 +129,7 @@ class ConversationServiceStreamTest {
             return invocation.getArgument(0);
         });
 
-        var output = service.streamAnswer(question(null), USER).doOnNext(emitted::add).collectList().block(ASYNC);
+        var output = stream(question(null)).doOnNext(emitted::add).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "text_delta", "text_delta", "done"), types(output));
         var start = (ChatStreamEvent.Start) output.get(0).data();
@@ -152,7 +155,7 @@ class ConversationServiceStreamTest {
                 new StatusToken(ChatStatus.RETRIEVAL, "fr"), new WorkspaceToken("AVS"), source, source,
                 new SuggestionToken("Et ensuite ?"), new SuggestionToken("Et ensuite ?"), text("Réponse")));
 
-        var output = service.streamAnswer(question(null), USER).collectList().block(ASYNC);
+        var output = stream(question(null)).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "status", "workspace", "source", "suggestion", "text_delta", "done"), types(output));
         assertEquals(new ChatStreamEvent.Status("retrieval", "Recherche des documents pertinents"), output.get(1).data());
@@ -163,8 +166,9 @@ class ConversationServiceStreamTest {
 
     @Test
     @DisplayName("nouvelle conversation : titre provisoire avant done, titre généré après done, puis fin du flux")
-    void newConversation_generatesTitleAfterDone() {
-        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.just(text("Réponse")));
+    void newConversation_generatesTitleAfterDone() throws Exception {
+        Sinks.Many<Token> llm = Sinks.many().unicast().onBackpressureBuffer();
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(llm.asFlux());
         when(titleRepository.insertIfAbsent(eq(USER), eq(CONVERSATION), eq("Question ?"), any(), any())).thenReturn(1);
         when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
             assertEquals(ChatStreamEvent.DONE, emitted.getLast().type());
@@ -173,51 +177,89 @@ class ConversationServiceStreamTest {
         var title = new ConversationTitleEntity();
         when(titleRepository.findByUserIdAndConversationId(USER, CONVERSATION)).thenReturn(Optional.of(title));
 
-        var output = service.streamAnswer(question(null), USER).doOnNext(emitted::add).collectList().block(ASYNC);
+        // Collecteur abonné avant la fin de la réponse : il reçoit done avant la génération du titre.
+        var collected = stream(question(null)).doOnNext(emitted::add).collectList().toFuture();
+        llm.tryEmitNext(text("Réponse"));
+        llm.tryEmitComplete();
+        var output = collected.get(ASYNC.toMillis(), TimeUnit.MILLISECONDS);
 
         assertEquals(ChatStreamEvent.DONE, output.getLast().type());
         assertEquals("Titre", title.getTitle());
     }
 
     @Test
-    @DisplayName("déconnexion : annulation propagée au LLM, question + réponse partielle enregistrées une seule fois, marquée interrompue")
-    void cancel_savesPartialInterruptedAnswerOnce() throws InterruptedException {
-        var llmCancelled = new CountDownLatch(1);
-        when(chatService.answer(any(), eq(USER), any())).thenReturn(
-                Flux.concat(Flux.just(text("Réponse "), text("partielle")), Flux.<Token>never())
-                        .doOnCancel(llmCancelled::countDown));
+    @DisplayName("T6 : suppression de la conversation : génération arrêtée et échange enregistré avant la suppression")
+    void delete_stopsAndAwaitsTheGeneration() {
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.never());
+        var pending = approvals.open(USER, CONVERSATION);
+        stream(question(null)).subscribe(emitted::add);
+        verify(chatService, timeout(ASYNC.toMillis())).answer(any(), any(), any());
 
-        // take(3) annule l'abonnement après start et les deux premiers tokens, comme une déconnexion du client.
-        var output = service.streamAnswer(question(null), USER).take(3).collectList().block(ASYNC);
+        service.delete(USER, CONVERSATION);
 
-        assertEquals(List.of("start", "text_delta", "text_delta"), types(output));
-
-        // L'annulation peut être relayée par le thread émetteur juste après la fin de take(2).
-        assertTrue(llmCancelled.await(ASYNC.toMillis(), TimeUnit.MILLISECONDS), "l'annulation doit remonter jusqu'à l'appel LLM");
-        var saved = savedMessages(2);
-        assertEquals("Question ?", saved.get(0).getMessage());
-        assertFalse(saved.get(0).isInterrupted());
-        assertEquals("Réponse partielle", saved.get(1).getMessage());
-        assertTrue(saved.get(1).isInterrupted());
-        Thread.sleep(200);
-        verify(conversationRepository, times(2)).save(any(MessageEntity.class));
+        var inOrder = inOrder(conversationRepository);
+        inOrder.verify(conversationRepository, times(2)).save(any(MessageEntity.class));
+        inOrder.verify(conversationRepository).deleteByUserIdAndConversationId(USER, CONVERSATION);
+        assertEquals(ToolApprovalService.Decision.CANCELLED, approvals.await(pending.approvalId()));
+        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, on(CONVERSATION))));
     }
 
     @Test
-    @DisplayName("déconnexion avant le premier token : question + réponse vide interrompue enregistrées")
-    void cancelBeforeAnyToken_savesEmptyInterruptedAnswer() {
-        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.never());
-        when(conversationRepository.findByConversationIdAndUserIdOrderByTimestamp(eq(CONVERSATION), eq(USER), any()))
-                .thenReturn(List.of());
+    @DisplayName("T6 : déconnexion : la génération se poursuit, réponse complète enregistrée non interrompue")
+    void disconnect_generationContinuesUntilSaved() {
+        Sinks.Many<Token> llm = Sinks.many().unicast().onBackpressureBuffer();
+        var llmCancelled = new AtomicBoolean();
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(llm.asFlux().doOnCancel(() -> llmCancelled.set(true)));
+        llm.tryEmitNext(text("Réponse "));
 
-        var subscription = service.streamAnswer(question(null), USER).subscribe();
-        verify(chatService, timeout(ASYNC.toMillis())).answer(any(), any(), any());
-        subscription.dispose();
+        // take(2) annule l'abonnement après start et le premier token, comme une déconnexion du client.
+        assertEquals(List.of("start", "text_delta"), types(stream(question(null)).take(2).collectList().block(ASYNC)));
+        llm.tryEmitNext(text("complète"));
+        llm.tryEmitComplete();
 
         var saved = savedMessages(2);
-        assertEquals("Question ?", saved.get(0).getMessage());
-        assertEquals("", saved.get(1).getMessage());
-        assertTrue(saved.get(1).isInterrupted());
+        assertEquals("Réponse complète", saved.get(1).getMessage());
+        assertFalse(saved.get(1).isInterrupted());
+        assertFalse(llmCancelled.get(), "la déconnexion ne doit pas annuler l'appel LLM");
+    }
+
+    @Test
+    @DisplayName("T6 : reprise après le dernier événement reçu, par le propriétaire uniquement, tant que la génération est en cours")
+    void resume_replaysEventsAfterLastEventId() {
+        Sinks.Many<Token> llm = Sinks.many().unicast().onBackpressureBuffer();
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(llm.asFlux());
+        llm.tryEmitNext(text("Bon"));
+
+        var first = service.streamAnswer(question(null), USER, Context.empty()).take(2).collectList().block(ASYNC);
+        var messageId = ((ChatStreamEvent.Start) first.getFirst().event().data()).messageId();
+        assertEquals(List.of(0L, 1L), first.stream().map(GenerationRegistry.Event::id).toList());
+        assertTrue(service.resumeAnswer("other", CONVERSATION, messageId, 1).isEmpty());
+        assertTrue(service.resumeAnswer(USER, "other", messageId, 1).isEmpty());
+        assertEquals(new ActiveGeneration(messageId, "Question ?", null),
+                service.getByConversationIdAndUserId(CONVERSATION, USER).generation());
+
+        var resumed = service.resumeAnswer(USER, CONVERSATION, messageId, 1).orElseThrow();
+        llm.tryEmitNext(text("jour"));
+        llm.tryEmitComplete();
+
+        var output = resumed.collectList().block(ASYNC);
+        assertEquals(List.of(2L, 3L), output.stream().map(GenerationRegistry.Event::id).toList());
+        assertEquals(new ChatStreamEvent.TextDelta("jour"), output.getFirst().event().data());
+        assertEquals(new ChatStreamEvent.Done(messageId, false), output.getLast().event().data());
+        assertTrue(service.resumeAnswer(USER, CONVERSATION, messageId, 1).isEmpty(), "génération terminée");
+        assertNull(service.getByConversationIdAndUserId(CONVERSATION, USER).generation());
+    }
+
+    @Test
+    @DisplayName("T6 : le contexte Reactor de la requête est transmis à la génération")
+    void context_isPropagatedToTheGeneration() {
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.deferContextual(context ->
+                Flux.just(text(context.get("key")))));
+
+        var output = service.streamAnswer(question(null), USER, Context.of("key", "value"))
+                .map(GenerationRegistry.Event::event).collectList().block(ASYNC);
+
+        assertEquals(new ChatStreamEvent.TextDelta("value"), output.get(1).data());
     }
 
     @Test
@@ -231,7 +273,7 @@ class ConversationServiceStreamTest {
             return Flux.just(text("Nouvelle réponse"));
         });
 
-        service.streamAnswer(question("a2"), USER).collectList().block(ASYNC);
+        stream(question("a2")).collectList().block(ASYNC);
 
         assertEquals(List.of("u1", "a1"), context.get().stream().map(Message::messageId).toList());
         var inOrder = inOrder(conversationRepository);
@@ -243,24 +285,6 @@ class ConversationServiceStreamTest {
     }
 
     @Test
-    @DisplayName("régénération + déconnexion : dernier échange supprimé et réponse partielle enregistrée interrompue")
-    void regenerate_cancel_deletesLastExchange() {
-        when(conversationRepository.findByConversationIdAndUserIdOrderByTimestamp(eq(CONVERSATION), eq(USER), any()))
-                .thenReturn(history());
-        when(chatService.answer(any(), eq(USER), any()))
-                .thenReturn(Flux.concat(Flux.just(text("Début")), Flux.<Token>never()));
-
-        assertEquals(List.of("start", "text_delta"),
-                types(service.streamAnswer(question("a2"), USER).take(2).collectList().block(ASYNC)));
-
-        verify(conversationRepository, timeout(ASYNC.toMillis()))
-                .deleteByUserIdAndConversationIdAndMessageIdIn(USER, CONVERSATION, List.of("u2", "a2"));
-        var saved = savedMessages(2);
-        assertEquals("Début", saved.get(1).getMessage());
-        assertTrue(saved.get(1).isInterrupted());
-    }
-
-    @Test
     @DisplayName("erreur : rien n'est enregistré et l'échange à remplacer est conservé")
     void error_keepsPreviousExchange() {
         when(conversationRepository.findByConversationIdAndUserIdOrderByTimestamp(eq(CONVERSATION), eq(USER), any()))
@@ -268,7 +292,7 @@ class ConversationServiceStreamTest {
         when(chatService.answer(any(), eq(USER), any()))
                 .thenReturn(Flux.concat(Flux.just(text("Début")), Flux.error(new IllegalStateException("boom"))));
 
-        var output = service.streamAnswer(question("a2"), USER).collectList().block(ASYNC);
+        var output = stream(question("a2")).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "text_delta", "error"), types(output));
         assertEquals(new ChatStreamEvent.Error(ChatStreamEvent.GENERATION_FAILED, "boom"), output.get(2).data());
@@ -284,18 +308,18 @@ class ConversationServiceStreamTest {
                 .thenReturn(history());
 
         var conflict = assertThrows(ConversationConflictException.class,
-                () -> service.streamAnswer(question(replaceMessageId), USER));
+                () -> stream(question(replaceMessageId)));
 
         assertEquals(ConversationConflictException.TURN_NOT_REPLACEABLE, conflict.getCode());
         verifyNoInteractions(chatService);
-        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, CONVERSATION)));
+        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, on(CONVERSATION))));
     }
 
     @Test
     @DisplayName("régénération sans échange précédent : 409")
     void regenerate_withoutPreviousExchange_isRejected() {
         var conflict = assertThrows(ConversationConflictException.class,
-                () -> service.streamAnswer(question("a2"), USER));
+                () -> stream(question("a2")));
 
         assertEquals(ConversationConflictException.TURN_NOT_REPLACEABLE, conflict.getCode());
     }
@@ -312,7 +336,7 @@ class ConversationServiceStreamTest {
             return invocation.getArgument(0);
         });
 
-        var output = service.streamAnswer(question(null), USER)
+        var output = stream(question(null))
                 .doOnNext(emitted::add)
                 .doOnNext(event -> {
                     if (emitted.size() == 3) {
@@ -330,7 +354,7 @@ class ConversationServiceStreamTest {
         assertEquals("Réponse partielle", saved.get(1).getMessage());
         assertTrue(saved.get(1).isInterrupted());
         assertFalse(service.stopGeneration(USER, CONVERSATION, start.messageId()), "génération terminée");
-        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, CONVERSATION)));
+        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, on(CONVERSATION))));
     }
 
     @Test
@@ -344,7 +368,7 @@ class ConversationServiceStreamTest {
                 new ToolResultToken("1", "get_attachment_content", "rejected", 0, 0),
                 text("Réponse")));
 
-        var output = service.streamAnswer(question(null), USER).collectList().block(ASYNC);
+        var output = stream(question(null)).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "tool_call", "approval_required", "tool_result", "text_delta", "done"), types(output));
         assertEquals(new ChatStreamEvent.ToolCall("1", "get_attachment_content", Map.of("attachmentId", 3)),
@@ -356,7 +380,7 @@ class ConversationServiceStreamTest {
         assertEquals("""
                 {"id":"1","approvalId":"appr-1","name":"get_attachment_content","arguments":{"attachmentId":3},\
                 "expiresAt":"2026-01-01T10:00:00Z","conversationGrantAllowed":true}""",
-                ConversationController.toServerSentEvent(output.get(2)).data());
+                ConversationController.toServerSentEvent(new GenerationRegistry.Event(2, output.get(2))).data());
     }
 
     @Test
@@ -367,7 +391,7 @@ class ConversationServiceStreamTest {
         var otherConversation = approvals.open(USER, "other");
         var pending = approvals.open(USER, CONVERSATION);
 
-        var subscription = service.streamAnswer(question(null), USER).doOnNext(emitted::add).subscribe();
+        var subscription = stream(question(null)).doOnNext(emitted::add).subscribe();
         try {
             var messageId = ((ChatStreamEvent.Start) emitted.getFirst().data()).messageId();
             assertTrue(service.stopGeneration(USER, CONVERSATION, messageId));
@@ -385,7 +409,7 @@ class ConversationServiceStreamTest {
     void stop_otherOwnerOrUnknown_isRejected() {
         when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.never());
 
-        var subscription = service.streamAnswer(question(null), USER).doOnNext(emitted::add).subscribe();
+        var subscription = stream(question(null)).doOnNext(emitted::add).subscribe();
         try {
             var messageId = ((ChatStreamEvent.Start) emitted.getFirst().data()).messageId();
             assertFalse(service.stopGeneration("other", CONVERSATION, messageId));
@@ -401,10 +425,10 @@ class ConversationServiceStreamTest {
     void secondGeneration_whileStreaming_isRejected() {
         when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.never());
 
-        var subscription = service.streamAnswer(question(null), USER).subscribe();
+        var subscription = stream(question(null)).subscribe();
         try {
             var conflict = assertThrows(ConversationConflictException.class,
-                    () -> service.streamAnswer(question(null), USER));
+                    () -> stream(question(null)));
             assertEquals(ConversationConflictException.GENERATION_IN_PROGRESS, conflict.getCode());
         } finally {
             subscription.dispose();
@@ -427,11 +451,13 @@ class ConversationServiceStreamTest {
                 .thenReturn(Flux.concat(Flux.just(text("Début")), Flux.<Token>never()))
                 .thenReturn(Flux.just(text("Nouvelle réponse")));
 
-        // Déconnexion après le premier token : l'enregistrement (bloqué) démarre.
-        var first = service.streamAnswer(question(null), USER).take(2).collectList().block(ASYNC);
+        // Stop après le premier token : l'enregistrement (bloqué) démarre.
+        var first = stream(question(null)).take(2).collectList().block(ASYNC);
         var interruptedId = ((ChatStreamEvent.Start) first.getFirst().data()).messageId();
+        assertTrue(service.stopGeneration(USER, CONVERSATION, interruptedId));
+        verify(conversationRepository, timeout(ASYNC.toMillis())).save(any(MessageEntity.class));
 
-        var regenerate = CompletableFuture.supplyAsync(() -> service.streamAnswer(question(interruptedId), USER));
+        var regenerate = CompletableFuture.supplyAsync(() -> stream(question(interruptedId)));
         Thread.sleep(200);
         assertFalse(regenerate.isDone(), "la régénération doit attendre la fin de l'enregistrement");
 
@@ -469,7 +495,7 @@ class ConversationServiceStreamTest {
                 new CitationToken(1, cited), new CitationToken(1, cited), text("Délai [^1]."),
                 new TurnTraceToken(trace)));
 
-        var output = service.streamAnswer(question(null), USER).collectList().block(ASYNC);
+        var output = stream(question(null)).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "citation", "citation", "text_delta", "done"), types(output));
         var saved = savedMessages(2).get(1);
@@ -497,7 +523,7 @@ class ConversationServiceStreamTest {
             return Flux.just(text("Réponse"));
         });
 
-        service.streamAnswer(question(null), USER).collectList().block(ASYNC);
+        stream(question(null)).collectList().block(ASYNC);
 
         var saved = savedMessages(2).get(1);
         assertEquals("unknown", saved.getConsultedSources().get("turn_status"));
@@ -506,23 +532,6 @@ class ConversationServiceStreamTest {
         assertEquals(Map.of("query", "rente"), saved.getToolCalls().getFirst().get("arguments"));
         assertNull(saved.getUsage());
         verify(eventPublisher, never()).publishEvent(any(TurnUsageEvent.class));
-    }
-
-    @Test
-    @DisplayName("déconnexion d'une nouvelle conversation : titre généré après l'enregistrement de la réponse partielle")
-    void cancel_newConversation_generatesTitle() {
-        when(chatService.answer(any(), eq(USER), any()))
-                .thenReturn(Flux.concat(Flux.just(text("Début")), Flux.<Token>never()));
-        when(titleRepository.insertIfAbsent(eq(USER), eq(CONVERSATION), eq("Question ?"), any(), any())).thenReturn(1);
-        when(chatModel.call(any(Prompt.class)))
-                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("Titre")))));
-        var title = new ConversationTitleEntity();
-        when(titleRepository.findByUserIdAndConversationId(USER, CONVERSATION)).thenReturn(Optional.of(title));
-
-        service.streamAnswer(question(null), USER).take(2).collectList().block(ASYNC);
-
-        verify(titleRepository, timeout(ASYNC.toMillis())).save(title);
-        assertEquals("Titre", title.getTitle());
     }
 
     @Test
@@ -535,7 +544,7 @@ class ConversationServiceStreamTest {
         when(titleRepository.findByUserIdAndConversationId(USER, CONVERSATION))
                 .thenThrow(new IllegalStateException("db down"));
 
-        var output = service.streamAnswer(question(null), USER).collectList().block(ASYNC);
+        var output = stream(question(null)).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "text_delta", "done"), types(output));
     }
@@ -547,26 +556,19 @@ class ConversationServiceStreamTest {
         when(conversationRepository.save(any(MessageEntity.class)))
                 .thenThrow(new DataAccessResourceFailureException("db down"));
 
-        var output = service.streamAnswer(question(null), USER).collectList().block(ASYNC);
+        var output = stream(question(null)).collectList().block(ASYNC);
 
         assertEquals(List.of("start", "text_delta", "error"), types(output));
         assertEquals(ChatStreamEvent.GENERATION_FAILED, ((ChatStreamEvent.Error) output.getLast().data()).code());
-        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, CONVERSATION)));
+        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, on(CONVERSATION))));
     }
 
-    @Test
-    @DisplayName("déconnexion puis échec de l'enregistrement de la réponse partielle : journalisé, génération libérée")
-    void cancel_saveFailure_releasesTheGeneration() {
-        when(chatService.answer(any(), eq(USER), any()))
-                .thenReturn(Flux.concat(Flux.just(text("Début")), Flux.<Token>never()));
-        when(conversationRepository.save(any(MessageEntity.class)))
-                .thenThrow(new DataAccessResourceFailureException("db down"));
+    private Flux<ChatStreamEvent> stream(Question question) {
+        return service.streamAnswer(question, USER, Context.empty()).map(GenerationRegistry.Event::event);
+    }
 
-        service.streamAnswer(question(null), USER).take(2).collectList().block(ASYNC);
-
-        verify(conversationRepository, timeout(ASYNC.toMillis())).save(any(MessageEntity.class));
-        assertDoesNotThrow(() -> registry.finish(registry.begin("next", USER, CONVERSATION)));
-        verify(titleRepository, never()).insertIfAbsent(any(), any(), any(), any(), any());
+    private static Question on(String conversationId) {
+        return Question.builder().query("Question ?").conversationId(conversationId).build();
     }
 
     private static ToolCallback tool(String name) {

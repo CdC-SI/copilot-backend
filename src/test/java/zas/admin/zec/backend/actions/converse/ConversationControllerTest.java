@@ -117,11 +117,13 @@ class ConversationControllerTest {
     @DisplayName("contenu d'une conversation de l'utilisateur, accès journalisé")
     void conversation() throws Exception {
         when(conversationService.getByConversationIdAndUserId("conv", USER))
-                .thenReturn(new Conversation("conv", USER, List.of(), List.of()));
+                .thenReturn(new Conversation("conv", USER, List.of(), List.of(), new ActiveGeneration("m1", "Question ?", null)));
 
         mockMvc.perform(get("/api/conversations/conv").principal(authentication))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.conversationId").value("conv"));
+                .andExpect(jsonPath("$.conversationId").value("conv"))
+                .andExpect(jsonPath("$.generation.messageId").value("m1"))
+                .andExpect(jsonPath("$.generation.query").value("Question ?"));
 
         verify(securityLogging).log(eq("Accès au contenu d'une conversation"), eq(OPDOOperation.READING), anyList());
     }
@@ -163,9 +165,10 @@ class ConversationControllerTest {
     @Test
     @DisplayName("question : flux SSE typé (event + data JSON)")
     void askQuestion_streamsTypedServerSentEvents() throws Exception {
-        when(conversationService.streamAnswer(any(), eq(USER))).thenReturn(Flux.just(
-                ChatStreamEvent.start("conv", "m1"), ChatStreamEvent.textDelta("Bonjour"),
-                ChatStreamEvent.done("m1", false)));
+        when(conversationService.streamAnswer(any(), eq(USER), any())).thenReturn(Flux.just(
+                new GenerationRegistry.Event(0, ChatStreamEvent.start("conv", "m1")),
+                new GenerationRegistry.Event(1, ChatStreamEvent.textDelta("Bonjour")),
+                new GenerationRegistry.Event(2, ChatStreamEvent.done("m1", false))));
 
         var result = mockMvc.perform(multipart("/api/conversations")
                         .param("query", "Question ?")
@@ -179,19 +182,19 @@ class ConversationControllerTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        assertTrue(body.contains("event:start"), body);
+        assertTrue(body.contains("id:0\nevent:start"), body);
         assertTrue(body.contains("\"conversationId\":\"conv\""), body);
         assertTrue(body.contains("event:text_delta"), body);
         assertTrue(body.contains("event:done"), body);
         // Valeurs par défaut appliquées avant l'appel du service.
         verify(conversationService).streamAnswer(argThat(question -> "fr".equals(question.language())
-                && "conv".equals(question.conversationId()) && question.replaceMessageId() == null), eq(USER));
+                && "conv".equals(question.conversationId()) && question.replaceMessageId() == null), eq(USER), any());
     }
 
     @Test
     @DisplayName("question : commentaire SSE pendant les silences du flux (gateway, F22)")
     void askQuestion_sendsHeartbeatWhileSilent() throws Exception {
-        when(conversationService.streamAnswer(any(), eq(USER))).thenReturn(Flux.just(ChatStreamEvent.done("m1", false))
+        when(conversationService.streamAnswer(any(), eq(USER), any())).thenReturn(Flux.just(new GenerationRegistry.Event(0, ChatStreamEvent.done("m1", false)))
                 .delaySubscription(Duration.ofMillis(200)));
         var heartbeatMvc = MockMvcBuilders
                 .standaloneSetup(new ConversationController(userService, conversationService, securityLogging,
