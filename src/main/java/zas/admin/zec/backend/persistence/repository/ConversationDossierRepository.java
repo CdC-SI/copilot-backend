@@ -4,8 +4,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -25,6 +28,16 @@ public class ConversationDossierRepository {
         return jdbcTemplate.queryForList("""
                         SELECT navs FROM conversation_dossier WHERE user_uuid = ? AND conversation_uuid = ?""",
                 String.class, userId, conversationId).stream().findFirst();
+    }
+
+    /** NAVS épinglés aux conversations de l'utilisateur, par conversation. */
+    public Map<String, String> findNavsByConversation(String userId) {
+        var navsByConversation = new HashMap<String, String>();
+        jdbcTemplate.query("SELECT conversation_uuid, navs FROM conversation_dossier WHERE user_uuid = ?",
+                (ResultSet row) -> {
+                    navsByConversation.put(row.getString("conversation_uuid"), row.getString("navs"));
+                }, userId);
+        return navsByConversation;
     }
 
     /** Épingle le dossier (remplace le précédent). */

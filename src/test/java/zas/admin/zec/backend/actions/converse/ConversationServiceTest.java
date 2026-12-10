@@ -42,6 +42,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
@@ -109,13 +110,17 @@ class ConversationServiceTest {
     }
 
     @Test
-    @DisplayName("titres de l'utilisateur avec leur type de conversation")
+    @DisplayName("titres de l'utilisateur avec leur type de conversation et le NAVS du dossier épinglé")
     void titles() {
         var timestamp = LocalDateTime.of(2026, 1, 1, 10, 0);
+        var other = title("Dossier", ConversationType.COMPLETE, timestamp);
+        other.setConversationId("conv-dossier");
         when(titleRepository.findByUserIdOrderByTimestamp(USER))
-                .thenReturn(List.of(title("Rente AVS", ConversationType.COMPLETE, timestamp)));
+                .thenReturn(List.of(title("Rente AVS", ConversationType.COMPLETE, timestamp), other));
+        when(dossierRepository.findNavsByConversation(USER)).thenReturn(Map.of("conv-dossier", "756.1234.5678.97"));
 
-        assertEquals(List.of(new ConversationTitle("Rente AVS", USER, CONVERSATION, ConversationType.COMPLETE, timestamp)),
+        assertEquals(List.of(new ConversationTitle("Rente AVS", USER, CONVERSATION, ConversationType.COMPLETE, timestamp, null),
+                        new ConversationTitle("Dossier", USER, "conv-dossier", ConversationType.COMPLETE, timestamp, "756.1234.5678.97")),
                 service.getTitlesByUserId(USER));
     }
 

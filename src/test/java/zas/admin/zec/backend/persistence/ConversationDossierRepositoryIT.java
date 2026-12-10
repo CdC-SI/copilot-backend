@@ -8,6 +8,7 @@ import zas.admin.zec.backend.persistence.repository.ConversationDossierRepositor
 import zas.admin.zec.backend.tools.document.AbstractDocumentLookupIT;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,6 +31,7 @@ class ConversationDossierRepositoryIT extends AbstractDocumentLookupIT {
 
         assertEquals(Optional.of("756.9217.0769.85"), repository.findNavs("user-it", "conv-dossier"));
         assertEquals(Optional.empty(), repository.findNavs("user-it", "other-conv"));
+        assertEquals(Map.of("conv-dossier", "756.9217.0769.85"), repository.findNavsByConversation("user-it"));
         assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM conversation_dossier WHERE user_uuid = 'user-it' AND conversation_uuid = 'conv-dossier'",
                 Integer.class));

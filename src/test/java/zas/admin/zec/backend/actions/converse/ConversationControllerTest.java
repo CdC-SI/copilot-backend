@@ -84,15 +84,19 @@ class ConversationControllerTest {
     }
 
     @Test
-    @DisplayName("titres de l'utilisateur, accès journalisé (OPDO lecture)")
+    @DisplayName("titres de l'utilisateur (NAVS du dossier omis sans dossier), accès journalisé (OPDO lecture)")
     void titles_areLoggedAsPersonalDataAccess() throws Exception {
         when(conversationService.getTitlesByUserId(USER)).thenReturn(List.of(
-                new ConversationTitle("Rente AVS", USER, "conv", ConversationType.COMPLETE, LocalDateTime.of(2026, 1, 1, 10, 0))));
+                new ConversationTitle("Rente AVS", USER, "conv", ConversationType.COMPLETE, LocalDateTime.of(2026, 1, 1, 10, 0), null),
+                new ConversationTitle("Dossier", USER, "conv-2", ConversationType.COMPLETE, LocalDateTime.of(2026, 1, 1, 10, 0),
+                        "756.1234.5678.97")));
 
         mockMvc.perform(get("/api/conversations/titles").principal(authentication))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].title").value("Rente AVS"))
-                .andExpect(jsonPath("$[0].conversationId").value("conv"));
+                .andExpect(jsonPath("$[0].conversationId").value("conv"))
+                .andExpect(jsonPath("$[0].navs").doesNotExist())
+                .andExpect(jsonPath("$[1].navs").value("756.1234.5678.97"));
 
         verify(securityLogging).log(eq("Accès aux conversations de l'utilisateur"), eq(OPDOOperation.READING),
                 ArgumentMatchers.<List<OpdoPersonalData>>argThat(data -> data.size() == 1
