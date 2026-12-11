@@ -42,6 +42,7 @@ public class TranslationTaskHandler implements TaskHandler {
     static final String UNAVAILABLE = "Le service de traduction n'est pas configuré.";
     static final String TOKEN_MISSING = "Traduction interrompue (redémarrage du service) : relancez-la.";
     static final String SOURCE_MISSING = "Le fichier à traduire n'existe plus.";
+    static final int FILENAME_MAX_LENGTH = 255;
 
     private final ObjectProvider<TranslationClient> translationClient;
     private final AttachmentRepository attachmentRepository;
@@ -122,10 +123,18 @@ public class TranslationTaskHandler implements TaskHandler {
         });
     }
 
-    /** {@code rapport.pdf} traduit en allemand au format PDF : {@code rapport (DE).pdf}. */
+    /**
+     * {@code rapport.pdf} traduit en allemand au format PDF : {@code rapport (DE).pdf}, le nom de base étant raccourci
+     * pour tenir dans {@value #FILENAME_MAX_LENGTH} caractères ({@code attachment.filename}).
+     */
     static String translatedFilename(String filename, String language, OutputFormat format) {
         int dot = filename.lastIndexOf('.');
         var base = dot > 0 ? filename.substring(0, dot) : filename;
-        return "%s (%s)%s".formatted(base, language.toUpperCase(Locale.ROOT), format.extension());
+        var suffix = " (%s)%s".formatted(language.toUpperCase(Locale.ROOT), format.extension());
+        int maxBase = FILENAME_MAX_LENGTH - suffix.length();
+        if (base.length() > maxBase) {
+            base = base.substring(0, Character.isHighSurrogate(base.charAt(maxBase - 1)) ? maxBase - 1 : maxBase);
+        }
+        return base + suffix;
     }
 }

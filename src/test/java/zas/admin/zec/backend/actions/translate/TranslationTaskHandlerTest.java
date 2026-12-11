@@ -160,4 +160,15 @@ class TranslationTaskHandlerTest {
         assertEquals("notes (FR).md", TranslationTaskHandler.translatedFilename("notes", "fr", OutputFormat.MARKDOWN));
         assertEquals(".env (EN).md", TranslationTaskHandler.translatedFilename(".env", "en", OutputFormat.MARKDOWN));
     }
+
+    @Test
+    void theTranslatedFilenameFitsTheColumn() {
+        var name = TranslationTaskHandler.translatedFilename("a".repeat(251) + ".pdf", "de", OutputFormat.PDF);
+        assertEquals(255, name.length());
+        assertTrue(name.endsWith("a (DE).pdf"), name);
+
+        // Un caractère hors BMP n'est pas coupé en deux.
+        var emoji = TranslationTaskHandler.translatedFilename("a".repeat(245) + "😀xyz.pdf", "de", OutputFormat.PDF);
+        assertEquals("a".repeat(245) + " (DE).pdf", emoji);
+    }
 }

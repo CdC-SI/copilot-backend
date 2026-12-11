@@ -3,6 +3,8 @@ package zas.admin.zec.backend.actions.task;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 import zas.admin.zec.backend.persistence.repository.TaskRepository;
 
@@ -19,7 +21,9 @@ import java.util.stream.Collectors;
  * Tâches longues des utilisateurs (F8) : création par un usage (type de tâche déclaré par un {@link TaskHandler}),
  * consultation, annulation, relance et accusé de lecture (« Mes tâches »). L'exécution revient au {@link TaskWorker}.
  * Le jeton Blue de la requête qui crée ou relance une tâche est gardé en mémoire, jamais persisté, pour les appels
- * faits par son handler au nom de l'utilisateur : il est perdu au redémarrage de l'instance.
+ * faits par son handler au nom de l'utilisateur : il est perdu au redémarrage de l'instance. Chaque création ou relance
+ * publie son propre {@link TaskToken} avant que la tâche soit réservable, et une exécution ou une annulation ne retire
+ * que celui qu'elle a lu : une relance concurrente garde le sien.
  */
 @Service
 public class TaskService {
@@ -28,7 +32,24 @@ public class TaskService {
 
     private final TaskRepository repository;
     private final Map<String, TaskHandler> handlers;
-    private final Map<UUID, String> userTokens = new ConcurrentHashMap<>();
+    private final Map<UUID, TaskToken> userTokens = new ConcurrentHashMap<>();
+
+    /** Jeton Blue d'une création ou relance ; comparé par identité pour ne retirer que celui qu'on a lu. */
+    static final class TaskToken {
+        private final String value;
+        private final String userId;
+        private final String conversationId;
+
+        private TaskToken(String value, String userId, String conversationId) {
+            this.value = value;
+            this.userId = userId;
+            this.conversationId = conversationId;
+        }
+
+        String value() {
+            return value;
+        }
+    }
 
     @Autowired
     public TaskService(TaskRepository repository, ObjectProvider<TaskHandler> handlers) {
@@ -58,8 +79,16 @@ public class TaskService {
         var shortTitle = title.length() > TITLE_MAX_LENGTH ? title.substring(0, TITLE_MAX_LENGTH) : title;
         var task = new Task(UUID.randomUUID(), userId, conversationId, type, shortTitle, TaskStatus.QUEUED, input, null,
                 null, 0, Instant.now(), null, null, null);
-        repository.insert(task);
-        remember(task.id(), userToken);
+        var token = userToken == null ? null : new TaskToken(userToken, userId, conversationId);
+        if (token != null) {
+            userTokens.put(task.id(), token);
+        }
+        try {
+            repository.insert(task);
+        } catch (RuntimeException e) {
+            forgetUserToken(task.id(), token);
+            throw e;
+        }
         return task;
     }
 
@@ -74,16 +103,31 @@ public class TaskService {
 
     /** Annule une tâche en attente ou en cours (une exécution en cours s'achève, mais son issue est ignorée). */
     public Task cancel(String userId, UUID id) {
+        var token = userTokens.get(id);
         var task = transition(userId, id, repository.cancel(userId, id, Instant.now()));
-        forgetUserToken(id);
+        forgetUserToken(id, token);
         return task;
     }
 
     /** Relance une tâche en échec ou annulée ; {@code userToken} : jeton Blue de la requête. */
     public Task retry(String userId, UUID id, String userToken) {
-        var task = transition(userId, id, repository.requeue(userId, id));
-        remember(id, userToken);
-        return task;
+        var current = get(userId, id);
+        var token = userToken == null ? null : new TaskToken(userToken, userId, current.conversationId());
+        var previous = token == null ? null : userTokens.put(id, token);
+        var applied = false;
+        try {
+            applied = repository.requeue(userId, id);
+        } finally {
+            if (!applied && token != null) {
+                // Relance refusée : le jeton de l'exécution précédente est conservé.
+                if (previous == null) {
+                    userTokens.remove(id, token);
+                } else {
+                    userTokens.replace(id, token, previous);
+                }
+            }
+        }
+        return transition(userId, id, applied);
     }
 
     /** Accusé de lecture d'une tâche terminée (sans effet sur une tâche non terminée). */
@@ -92,8 +136,21 @@ public class TaskService {
         get(userId, id);
     }
 
+    /** Supprime les tâches de la conversation ; leurs jetons sont oubliés après validation de la transaction. */
     public void deleteByConversation(String userId, String conversationId) {
         repository.deleteByConversation(userId, conversationId);
+        Runnable forget = () -> userTokens.values().removeIf(token -> token.userId.equals(userId)
+                && conversationId.equals(token.conversationId));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    forget.run();
+                }
+            });
+        } else {
+            forget.run();
+        }
     }
 
     Optional<TaskHandler> handler(String type) {
@@ -101,17 +158,14 @@ public class TaskService {
     }
 
     /** Jeton Blue de la dernière création ou relance de la tâche, {@code null} s'il est inconnu (redémarrage). */
-    String userToken(UUID id) {
+    TaskToken userToken(UUID id) {
         return userTokens.get(id);
     }
 
-    void forgetUserToken(UUID id) {
-        userTokens.remove(id);
-    }
-
-    private void remember(UUID id, String userToken) {
-        if (userToken != null) {
-            userTokens.put(id, userToken);
+    /** Oublie {@code token} s'il est toujours celui de la tâche (sans effet si une relance l'a remplacé). */
+    void forgetUserToken(UUID id, TaskToken token) {
+        if (token != null) {
+            userTokens.remove(id, token);
         }
     }
 

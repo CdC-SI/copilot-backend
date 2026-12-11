@@ -21,6 +21,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
+import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.actions.upload.validation.UploadErrorCode;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
 import zas.admin.zec.backend.actions.workspace.WorkspaceService;
@@ -32,7 +33,6 @@ import zas.admin.zec.backend.persistence.entity.ConversationTitleEntity;
 import zas.admin.zec.backend.persistence.entity.MessageEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
-import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
@@ -81,7 +81,7 @@ class ConversationServiceTest {
     @Mock
     private ConversationDossierRepository dossierRepository;
     @Mock
-    private TaskRepository taskRepository;
+    private TaskService taskService;
 
     private ConversationService service;
 
@@ -95,7 +95,7 @@ class ConversationServiceTest {
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1)), approvalGrants),
                 new PromptRegistry(), memory, dossierRepository,
-                taskRepository);
+                taskService);
     }
 
     @Test
@@ -157,7 +157,7 @@ class ConversationServiceTest {
         verify(memory).forget(USER, CONVERSATION);
         verify(approvalGrants).deleteAll(USER, CONVERSATION);
         verify(dossierRepository).delete(USER, CONVERSATION);
-        verify(taskRepository).deleteByConversation(USER, CONVERSATION);
+        verify(taskService).deleteByConversation(USER, CONVERSATION);
     }
 
     @Test

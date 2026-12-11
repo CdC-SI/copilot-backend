@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.AbstractExecutorService;
@@ -31,6 +32,7 @@ class TaskWorkerTest {
     private final ManualExecutor executor = new ManualExecutor();
     private final List<Task> runs = new ArrayList<>();
     private final List<String> tokens = new ArrayList<>();
+    private Runnable duringRun = () -> { };
     private final TaskHandler handler = new TaskHandler() {
         @Override
         public String type() {
@@ -41,6 +43,7 @@ class TaskWorkerTest {
         public JsonNode run(Task task, String userToken) throws Exception {
             runs.add(task);
             tokens.add(userToken);
+            duringRun.run();
             return switch (task.title()) {
                 case "fail" -> throw new TaskFailedException("Dossier introuvable.");
                 case "crash" -> throw new IllegalStateException("bug");
@@ -145,22 +148,40 @@ class TaskWorkerTest {
     }
 
     @Test
-    void theUserToken_isPassedToTheHandler_andForgottenOnceTheOutcomeIsRecorded() {
+    void theUserToken_isPassedToTheHandler_andForgottenOnceItsExecutionEnds() {
         var service = new TaskService(repository, List.of(handler));
         var tokenWorker = new TaskWorker(repository, service,
                 new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
-        var recorded = service.submit("user-a", null, "ok", "a", null, "Bearer a");
-        var ignored = service.submit("user-a", null, "ok", "b", null, "Bearer b");
+        var recorded = service.submit("user-a", null, "ok", "a", null, "******");
+        var ignored = service.submit("user-a", null, "ok", "b", null, "******");
         when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(running(recorded), running(ignored)));
         when(repository.finish(eq(recorded.id()), anyInt(), any(), any(), any(), any())).thenReturn(true);
 
         tokenWorker.poll();
         executor.runAll();
 
-        assertEquals(List.of("Bearer a", "Bearer b"), tokens);
+        assertEquals(List.of("******", "******"), tokens);
         assertNull(service.userToken(recorded.id()));
-        // Issue ignorée (annulée ou relancée entre-temps) : le jeton reste à la nouvelle exécution.
-        assertEquals("Bearer b", service.userToken(ignored.id()));
+        // Issue ignorée (annulée entre-temps) : le jeton de cette exécution est oublié aussi.
+        assertNull(service.userToken(ignored.id()));
+    }
+
+    @Test
+    void theTokenOfARetryDuringTheExecution_isKept() {
+        var service = new TaskService(repository, List.of(handler));
+        var tokenWorker = new TaskWorker(repository, service,
+                new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
+        var task = service.submit("user-a", null, "ok", "a", null, "old");
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(running(task)));
+        when(repository.find("user-a", task.id())).thenReturn(Optional.of(task));
+        when(repository.requeue("user-a", task.id())).thenReturn(true);
+        duringRun = () -> service.retry("user-a", task.id(), "new");
+
+        tokenWorker.poll();
+        executor.runAll();
+
+        assertEquals(List.of("old"), tokens);
+        assertEquals("new", service.userToken(task.id()).value());
     }
 
     @Test

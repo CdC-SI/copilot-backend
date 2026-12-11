@@ -1,7 +1,10 @@
 package zas.admin.zec.backend.actions.task;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 import zas.admin.zec.backend.persistence.repository.TaskRepository;
 
@@ -84,21 +87,100 @@ class TaskServiceTest {
 
     @Test
     void theUserToken_isKeptInMemoryFromSubmitOrRetry_untilCancelled() {
-        var withToken = service.submit(USER, "conv-1", "summary", "t", null, "Bearer a");
+        var withToken = service.submit(USER, "conv-1", "summary", "t", null, "******");
         var withoutToken = service.submit(USER, "conv-1", "summary", "t", null);
-        assertEquals("Bearer a", service.userToken(withToken.id()));
+        assertEquals("******", service.userToken(withToken.id()).value());
         assertNull(service.userToken(withoutToken.id()));
 
         when(repository.requeue(USER, ID)).thenReturn(true);
         when(repository.cancel(eq(USER), eq(ID), any())).thenReturn(true);
         when(repository.find(USER, ID)).thenReturn(Optional.of(task(TaskStatus.QUEUED)));
-        service.retry(USER, ID, "Bearer b");
-        assertEquals("Bearer b", service.userToken(ID));
+        service.retry(USER, ID, "******");
+        assertEquals("******", service.userToken(ID).value());
         service.cancel(USER, ID);
         assertNull(service.userToken(ID));
 
-        service.forgetUserToken(withToken.id());
+        service.forgetUserToken(withToken.id(), service.userToken(withToken.id()));
         assertNull(service.userToken(withToken.id()));
+    }
+
+    @Test
+    void theUserToken_isPublishedBeforeTheTaskIsVisible_andForgottenIfTheInsertFails() {
+        doAnswer(invocation -> {
+            Task task = invocation.getArgument(0);
+            assertEquals("******", service.userToken(task.id()).value());
+            return null;
+        }).doThrow(new IllegalStateException("db")).when(repository).insert(any());
+        var task = service.submit(USER, "conv-1", "summary", "t", null, "******");
+        assertNotNull(service.userToken(task.id()));
+
+        assertThrows(IllegalStateException.class, () -> service.submit(USER, "conv-1", "summary", "t", null, "******"));
+        var inserted = ArgumentCaptor.forClass(Task.class);
+        verify(repository, times(2)).insert(inserted.capture());
+        assertNull(service.userToken(inserted.getValue().id()));
+    }
+
+    @Test
+    void retry_publishesTheTokenBeforeTheRequeue_andKeepsThePreviousOneIfRefused() {
+        when(repository.find(USER, ID)).thenReturn(Optional.of(task(TaskStatus.FAILED)));
+        when(repository.requeue(USER, ID)).thenAnswer(invocation -> {
+            assertEquals("first", service.userToken(ID).value());
+            return true;
+        }).thenReturn(false).thenThrow(new IllegalStateException("db"));
+        service.retry(USER, ID, "first");
+        var first = service.userToken(ID);
+
+        assertThrows(TaskException.class, () -> service.retry(USER, ID, "second"));
+        assertSame(first, service.userToken(ID));
+        assertThrows(IllegalStateException.class, () -> service.retry(USER, ID, "third"));
+        assertSame(first, service.userToken(ID));
+
+        service.forgetUserToken(ID, first);
+        doReturn(false).when(repository).requeue(USER, ID);
+        assertThrows(TaskException.class, () -> service.retry(USER, ID, "fourth"));
+        assertNull(service.userToken(ID));
+        doReturn(true).when(repository).requeue(USER, ID);
+        service.retry(USER, ID, null);
+        assertNull(service.userToken(ID));
+    }
+
+    @Test
+    void aFinishedExecutionOrCancellation_doesNotForgetTheTokenOfALaterRetry() {
+        when(repository.find(USER, ID)).thenReturn(Optional.of(task(TaskStatus.FAILED)));
+        when(repository.requeue(USER, ID)).thenReturn(true);
+        when(repository.cancel(eq(USER), eq(ID), any())).thenAnswer(invocation -> {
+            service.retry(USER, ID, "new");   // relance entre l'annulation et l'oubli du jeton
+            return true;
+        });
+        service.retry(USER, ID, "old");
+        var old = service.userToken(ID);
+
+        service.cancel(USER, ID);
+        var current = service.userToken(ID);
+        assertEquals("new", current.value());
+        service.forgetUserToken(ID, old);
+        assertSame(current, service.userToken(ID));
+    }
+
+    @Test
+    void deleteByConversation_forgetsTheTokensOfItsTasksOnceCommitted() {
+        var kept = service.submit(USER, "conv-2", "summary", "t", null, "******");
+        var other = service.submit("user-b", "conv-1", "summary", "t", null, "******");
+        var deleted = service.submit(USER, "conv-1", "summary", "t", null, "******");
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.deleteByConversation(USER, "conv-1");
+            assertNotNull(service.userToken(deleted.id()));
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        assertNull(service.userToken(deleted.id()));
+        assertNotNull(service.userToken(kept.id()));
+        assertNotNull(service.userToken(other.id()));
     }
 
     @Test
