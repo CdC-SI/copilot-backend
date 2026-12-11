@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import zas.admin.zec.backend.actions.authorize.UserService;
 import zas.admin.zec.backend.config.security.RequireUser;
+import zas.admin.zec.backend.config.security.UserToken;
 
 import java.time.Instant;
 import java.util.List;
@@ -78,7 +79,7 @@ public class TaskController {
 
     @PostMapping("/{id}/retry")
     public TaskView retry(@PathVariable UUID id, Authentication authentication) {
-        return TaskView.of(taskService.retry(userId(authentication), id), false);
+        return TaskView.of(taskService.retry(userId(authentication), id, UserToken.bearer(authentication)), false);
     }
 
     @PostMapping("/{id}/seen")

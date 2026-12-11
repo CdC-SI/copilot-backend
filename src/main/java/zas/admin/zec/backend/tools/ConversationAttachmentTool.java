@@ -13,7 +13,6 @@ import zas.admin.zec.backend.rag.ChatStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -109,46 +108,14 @@ public class ConversationAttachmentTool {
             return "Impossible de récupérer la pièce jointe : contexte de conversation manquant.";
         }
 
-        var attachments = attachmentRepository.findAllByConversationIdAndUserId(conversationId, userId);
-
-        if (attachments.isEmpty()) {
-            return "Aucune pièce jointe n'est attachée à cette conversation.";
+        var selection = AttachmentSelection.select(
+                attachmentRepository.findAllByConversationIdAndUserId(conversationId, userId), filename,
+                "get_attachment_content");
+        if (selection.attachment() == null) {
+            return selection.message();
         }
-
-        // Un seul fichier et pas de nom fourni → retourner directement
-        if (attachments.size() == 1 && (filename == null || filename.isBlank())) {
-            var entity = attachments.getFirst();
-            log.debug("Single attachment '{}' returned for conversation '{}'", entity.getFilename(), conversationId);
-            return read(context, entity);
-        }
-
-        // Plusieurs fichiers avec un nom fourni → matching insensible à la casse, partiel
-        if (filename != null && !filename.isBlank()) {
-            var normalized = filename.strip().toLowerCase();
-            List<AttachmentEntity> matches = attachments.stream()
-                    .filter(a -> a.getFilename() != null && a.getFilename().toLowerCase().contains(normalized))
-                    .toList();
-
-            if (matches.size() == 1) {
-                log.debug("Matched attachment '{}' for filename hint '{}' in conversation '{}'",
-                        matches.getFirst().getFilename(), filename, conversationId);
-                return read(context, matches.getFirst());
-            }
-            if (matches.size() > 1) {
-                return ("Plusieurs fichiers correspondent à « %s » : %s. " +
-                        "Précisez le nom exact et appelez à nouveau ce tool.")
-                        .formatted(filename, matches.stream()
-                                .map(AttachmentEntity::getFilename)
-                                .collect(Collectors.joining(", ")));
-            }
-            return "Aucun fichier nommé « %s » n'est attaché à cette conversation.".formatted(filename);
-        }
-
-        // Plusieurs fichiers, pas de nom fourni → demander une précision
-        return ("Plusieurs fichiers sont attachés à cette conversation : "
-                + attachments.stream().map(AttachmentEntity::getFilename).collect(Collectors.joining(", "))
-                + ". Utilisez list_conversation_attachments pour identifier le bon fichier, "
-                + "puis appelez à nouveau get_attachment_content avec le nom exact.");
+        log.debug("Attachment '{}' selected for conversation '{}'", selection.attachment().getFilename(), conversationId);
+        return read(context, selection.attachment());
     }
 
     /**

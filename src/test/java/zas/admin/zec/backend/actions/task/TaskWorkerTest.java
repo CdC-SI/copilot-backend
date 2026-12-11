@@ -10,7 +10,9 @@ import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.AbstractExecutorService;
@@ -30,6 +32,8 @@ class TaskWorkerTest {
     private final TaskRepository repository = mock(TaskRepository.class);
     private final ManualExecutor executor = new ManualExecutor();
     private final List<Task> runs = new ArrayList<>();
+    private final List<String> tokens = new ArrayList<>();
+    private Runnable duringRun = () -> { };
     private final TaskHandler handler = new TaskHandler() {
         @Override
         public String type() {
@@ -37,8 +41,10 @@ class TaskWorkerTest {
         }
 
         @Override
-        public JsonNode run(Task task) throws Exception {
+        public JsonNode run(Task task, String userToken) throws Exception {
             runs.add(task);
+            tokens.add(userToken);
+            duringRun.run();
             return switch (task.title()) {
                 case "fail" -> throw new TaskFailedException("Dossier introuvable.");
                 case "crash" -> throw new IllegalStateException("bug");
@@ -143,6 +149,66 @@ class TaskWorkerTest {
     }
 
     @Test
+    void theUserToken_isPassedToTheHandler_andForgottenOnceItsExecutionEnds() {
+        var service = new TaskService(repository, List.of(handler));
+        var tokenWorker = new TaskWorker(repository, service,
+                new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
+        var recorded = service.submit("user-a", null, "ok", "a", null, "******");
+        var ignored = service.submit("user-a", null, "ok", "b", null, "******");
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(running(recorded), running(ignored)));
+        when(repository.finish(eq(recorded.id()), anyInt(), any(), any(), any(), any())).thenReturn(true);
+
+        tokenWorker.poll();
+        executor.runAll();
+
+        assertEquals(List.of("******", "******"), tokens);
+        assertNull(service.userToken(recorded.id()));
+        // Issue ignorée (annulée entre-temps) : le jeton de cette exécution est oublié aussi.
+        assertNull(service.userToken(ignored.id()));
+    }
+
+    @Test
+    void anExecutionCancelledAndRetriedBeforeItStarts_leavesTheTokenToTheRetry() {
+        var service = new TaskService(repository, List.of(handler));
+        var tokenWorker = new TaskWorker(repository, service,
+                new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
+        var task = service.submit("user-a", null, "ok", "a", null, "old");
+        var first = running(task);
+        var retried = new Task(task.id(), "user-a", null, "ok", "a", TaskStatus.RUNNING, null, null, null, 2,
+                Instant.EPOCH, Instant.EPOCH, null, null);
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(first), List.of(retried));
+        when(repository.find("user-a", task.id())).thenReturn(Optional.of(cancelled(first)));
+        when(repository.requeue("user-a", task.id())).thenReturn(true);
+
+        tokenWorker.poll();                              // exécution 1 réservée, pas encore démarrée
+        service.retry("user-a", task.id(), "new");       // annulée puis relancée entre-temps
+        executor.runOne();                               // l'exécution 1 démarre : le jeton n'est pas le sien
+        assertEquals("new", service.userToken(task.id()).value());
+        tokenWorker.poll();
+        executor.runAll();
+
+        assertEquals(Arrays.asList(null, "new"), tokens);
+    }
+
+    @Test
+    void theTokenOfARetryDuringTheExecution_isKept() {
+        var service = new TaskService(repository, List.of(handler));
+        var tokenWorker = new TaskWorker(repository, service,
+                new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
+        var task = service.submit("user-a", null, "ok", "a", null, "old");
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(running(task)));
+        when(repository.find("user-a", task.id())).thenReturn(Optional.of(cancelled(running(task))));
+        when(repository.requeue("user-a", task.id())).thenReturn(true);
+        duringRun = () -> service.retry("user-a", task.id(), "new");
+
+        tokenWorker.poll();
+        executor.runAll();
+
+        assertEquals(List.of("old"), tokens);
+        assertEquals("new", service.userToken(task.id()).value());
+    }
+
+    @Test
     void aRejectedTask_freesItsSlot() {
         executor.shutdown();
         when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(task("ok", "a")));
@@ -175,6 +241,16 @@ class TaskWorkerTest {
     void shutdown_stopsTheExecutor() {
         worker.shutdown();
         assertTrue(executor.isShutdown());
+    }
+
+    private static Task cancelled(Task task) {
+        return new Task(task.id(), task.userId(), null, task.type(), task.title(), TaskStatus.CANCELLED, null, null, null,
+                task.attempt(), Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, null);
+    }
+
+    private static Task running(Task task) {
+        return new Task(task.id(), task.userId(), null, task.type(), task.title(), TaskStatus.RUNNING, null, null, null, 1,
+                Instant.EPOCH, Instant.EPOCH, null, null);
     }
 
     private static Task task(String type, String title) {

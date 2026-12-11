@@ -19,6 +19,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
+import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.actions.upload.UploadService;
 import zas.admin.zec.backend.actions.upload.validation.UploadErrorCode;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
@@ -32,7 +33,6 @@ import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
-import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import zas.admin.zec.backend.prompts.PromptId;
 import zas.admin.zec.backend.prompts.PromptRegistry;
 import zas.admin.zec.backend.rag.CitationStreamFilter;
@@ -74,7 +74,7 @@ public class ConversationService {
     private final ConversationMemory conversationMemory;
     private final ToolApprovalService toolApprovalService;
     private final ConversationDossierRepository conversationDossierRepository;
-    private final TaskRepository taskRepository;
+    private final TaskService taskService;
 
     public ConversationService(ConversationRepository conversationRepository,
                                ConversationTitleRepository conversationTitleRepository,
@@ -91,7 +91,7 @@ public class ConversationService {
                                PromptRegistry promptRegistry,
                                ConversationMemory conversationMemory,
                                ConversationDossierRepository conversationDossierRepository,
-                               TaskRepository taskRepository) {
+                               TaskService taskService) {
 
         this.conversationRepository = conversationRepository;
         this.conversationTitleRepository = conversationTitleRepository;
@@ -108,7 +108,7 @@ public class ConversationService {
         this.conversationMemory = conversationMemory;
         this.toolApprovalService = toolApprovalService;
         this.conversationDossierRepository = conversationDossierRepository;
-        this.taskRepository = taskRepository;
+        this.taskService = taskService;
     }
 
     public List<Source> getSourcesByMessageUuid(String conversationUuid, String messageUuid) {
@@ -178,7 +178,7 @@ public class ConversationService {
         conversationMemory.forget(userId, conversationId);
         toolApprovalService.revokeAll(userId, conversationId);
         conversationDossierRepository.delete(userId, conversationId);
-        taskRepository.deleteByConversation(userId, conversationId);
+        taskService.deleteByConversation(userId, conversationId);
     }
 
     public void renameConversation(String userId, String conversationId, String newTitle) {

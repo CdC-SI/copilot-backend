@@ -107,10 +107,11 @@ public class TaskWorker {
     }
 
     private void execute(Task task) {
+        var token = service.userToken(task.id(), task.attempt());
         try {
             var handler = service.handler(task.type()).orElseThrow(() -> new TaskFailedException(UNKNOWN_TYPE));
             log.info("Tâche {} ({}) démarrée, exécution {}", task.id(), task.type(), task.attempt());
-            finish(task, TaskStatus.SUCCEEDED, handler.run(task), null);
+            finish(task, TaskStatus.SUCCEEDED, handler.run(task, token == null ? null : token.value()), null);
         } catch (TaskFailedException e) {
             log.info("Tâche {} ({}) en échec : {}", task.id(), task.type(), e.getMessage());
             finish(task, TaskStatus.FAILED, null, e.getMessage());
@@ -121,6 +122,8 @@ public class TaskWorker {
             log.error("Tâche {} ({}) en échec", task.id(), task.type(), e);
             finish(task, TaskStatus.FAILED, null, UNEXPECTED_ERROR);
         } finally {
+            // Jeton de cette exécution seulement : celui d'une relance entre-temps est conservé.
+            service.forgetUserToken(task.id(), token);
             running.remove(new Execution(task));
         }
     }
@@ -129,7 +132,9 @@ public class TaskWorker {
         var message = error != null && error.length() > ERROR_MAX_LENGTH ? error.substring(0, ERROR_MAX_LENGTH) : error;
         if (!repository.finish(task.id(), task.attempt(), status, result, message, Instant.now())) {
             log.info("Issue de la tâche {} ignorée : annulée ou relancée entre-temps", task.id());
-        } else if (status == TaskStatus.SUCCEEDED) {
+            return;
+        }
+        if (status == TaskStatus.SUCCEEDED) {
             log.info("Tâche {} ({}) terminée", task.id(), task.type());
         }
     }

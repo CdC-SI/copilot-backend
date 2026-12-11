@@ -1,5 +1,6 @@
 package zas.admin.zec.backend.actions.converse;
 
+import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.tools.ToolApprovalService;
 import io.micrometer.observation.ObservationRegistry;
@@ -27,7 +28,6 @@ import zas.admin.zec.backend.config.properties.AttachmentOcrProperties;
 import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
-import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 
@@ -64,7 +64,7 @@ class ConversationServiceAttachmentTest {
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
                 new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class),
-                mock(TaskRepository.class));
+                mock(TaskService.class));
     }
 
     private static byte[] pdfWithPages(int pages) throws IOException {

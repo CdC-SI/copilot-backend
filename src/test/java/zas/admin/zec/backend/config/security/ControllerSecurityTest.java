@@ -262,7 +262,7 @@ class ControllerSecurityTest {
                 0, Instant.EPOCH, null, null, null);
         when(taskService.get(anyString(), any())).thenReturn(task);
         when(taskService.cancel(anyString(), any())).thenReturn(task);
-        when(taskService.retry(anyString(), any())).thenReturn(task);
+        when(taskService.retry(anyString(), any(), any())).thenReturn(task);
     }
 
     @ParameterizedTest(name = "{0}")

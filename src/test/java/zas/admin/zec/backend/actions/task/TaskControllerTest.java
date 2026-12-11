@@ -91,7 +91,8 @@ class TaskControllerTest {
     void cancelAndRetry_returnTheTask_or409() throws Exception {
         var queued = new Task(ID, "user-a", null, "summary", "Résumé", TaskStatus.QUEUED, null, null, null, 1,
                 Instant.EPOCH, null, null, null);
-        when(service.retry("user-a", ID)).thenReturn(queued);
+        // La relance transmet le jeton de sa requête : la tâche peut agir au nom de l'utilisateur (F7).
+        when(service.retry("user-a", ID, "Bearer tok")).thenReturn(queued);
         when(service.cancel("user-a", ID)).thenThrow(TaskException.conflict(TaskStatus.SUCCEEDED));
 
         mvc.perform(post("/api/tasks/{id}/retry", ID).principal(principal))
