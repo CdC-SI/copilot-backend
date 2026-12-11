@@ -3,6 +3,7 @@ package zas.admin.zec.backend.actions.task;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import zas.admin.zec.backend.config.properties.TaskProperties;
 import zas.admin.zec.backend.persistence.repository.TaskRepository;
 
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -41,6 +43,10 @@ class TaskWorkerTest {
                 case "fail" -> throw new TaskFailedException("Dossier introuvable.");
                 case "crash" -> throw new IllegalStateException("bug");
                 case "long" -> throw new TaskFailedException("x".repeat(1200));
+                case "mutate" -> {
+                    ((ObjectNode) task.input()).put("changed", true);
+                    yield RESULT;
+                }
                 default -> RESULT;
             };
         }
@@ -90,6 +96,19 @@ class TaskWorkerTest {
     }
 
     @Test
+    void aHandlerMutatingItsInput_stillFreesItsSlot() {
+        var task = new Task(UUID.randomUUID(), "user-a", null, "ok", "mutate", TaskStatus.RUNNING,
+                JsonMapper.builder().build().createObjectNode(), null, null, 1, Instant.EPOCH, Instant.EPOCH, null, null);
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(task), List.of());
+
+        worker.poll();
+        executor.runAll();
+        worker.poll();
+
+        verify(repository, times(2)).claim(eq(2), any(), any());
+    }
+
+    @Test
     void failures_recordAUserMessage() {
         var failed = task("ok", "fail");
         var crashed = task("ok", "crash");
@@ -132,6 +151,24 @@ class TaskWorkerTest {
         worker.poll();
 
         verify(repository, times(2)).claim(eq(2), any(), any());
+    }
+
+    @Test
+    void start_pollsOnItsOwnThread_andShutdownStopsIt() throws InterruptedException {
+        var polled = new CountDownLatch(1);
+        when(repository.claim(anyInt(), any(), any())).thenAnswer(invocation -> {
+            polled.countDown();
+            return List.of();
+        });
+        var polling = new TaskWorker(repository, new TaskService(repository, List.of(handler)),
+                new TaskProperties(Duration.ofMillis(10), Duration.ofMinutes(2), 2), executor);
+
+        polling.start();
+        try {
+            assertTrue(polled.await(5, TimeUnit.SECONDS));
+        } finally {
+            polling.shutdown();
+        }
     }
 
     @Test
