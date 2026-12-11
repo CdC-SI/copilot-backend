@@ -26,6 +26,7 @@
         <postgresql.version>42.7.11</postgresql.version>
         <jweb-security-events.version>3.1.0</jweb-security-events.version>
         <jweb.version>2.2.0</jweb.version>
+        <jweb-zia-starter.version>2.5.0</jweb-zia-starter.version>
         <resilience4j.version>2.2.0</resilience4j.version>
         <mcp-sdk.version>2.2.0</mcp-sdk.version>
         <jacoco.version>0.8.15</jacoco.version>
@@ -63,6 +64,11 @@
             <groupId>ch.admin.zas.jweb</groupId>
             <artifactId>jweb-web-starter</artifactId>
             <version>${jweb.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>ch.admin.zas.jweb</groupId>
+            <artifactId>jweb-zia-starter</artifactId>
+            <version>${jweb-zia-starter.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

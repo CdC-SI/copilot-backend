@@ -11,12 +11,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
  * Tâches longues des utilisateurs (F8) : création par un usage (type de tâche déclaré par un {@link TaskHandler}),
  * consultation, annulation, relance et accusé de lecture (« Mes tâches »). L'exécution revient au {@link TaskWorker}.
+ * Le jeton Blue de la requête qui crée ou relance une tâche est gardé en mémoire, jamais persisté, pour les appels
+ * faits par son handler au nom de l'utilisateur : il est perdu au redémarrage de l'instance.
  */
 @Service
 public class TaskService {
@@ -25,6 +28,7 @@ public class TaskService {
 
     private final TaskRepository repository;
     private final Map<String, TaskHandler> handlers;
+    private final Map<UUID, String> userTokens = new ConcurrentHashMap<>();
 
     @Autowired
     public TaskService(TaskRepository repository, ObjectProvider<TaskHandler> handlers) {
@@ -43,6 +47,11 @@ public class TaskService {
      * @throws IllegalArgumentException si aucun {@link TaskHandler} ne traite {@code type}
      */
     public Task submit(String userId, String conversationId, String type, String title, JsonNode input) {
+        return submit(userId, conversationId, type, title, input, null);
+    }
+
+    /** Comme {@link #submit(String, String, String, String, JsonNode)}, {@code userToken} : jeton Blue de la requête. */
+    public Task submit(String userId, String conversationId, String type, String title, JsonNode input, String userToken) {
         if (!handlers.containsKey(type)) {
             throw new IllegalArgumentException("Type de tâche inconnu : " + type);
         }
@@ -50,6 +59,7 @@ public class TaskService {
         var task = new Task(UUID.randomUUID(), userId, conversationId, type, shortTitle, TaskStatus.QUEUED, input, null,
                 null, 0, Instant.now(), null, null, null);
         repository.insert(task);
+        remember(task.id(), userToken);
         return task;
     }
 
@@ -64,12 +74,16 @@ public class TaskService {
 
     /** Annule une tâche en attente ou en cours (une exécution en cours s'achève, mais son issue est ignorée). */
     public Task cancel(String userId, UUID id) {
-        return transition(userId, id, repository.cancel(userId, id, Instant.now()));
+        var task = transition(userId, id, repository.cancel(userId, id, Instant.now()));
+        forgetUserToken(id);
+        return task;
     }
 
-    /** Relance une tâche en échec ou annulée. */
-    public Task retry(String userId, UUID id) {
-        return transition(userId, id, repository.requeue(userId, id));
+    /** Relance une tâche en échec ou annulée ; {@code userToken} : jeton Blue de la requête. */
+    public Task retry(String userId, UUID id, String userToken) {
+        var task = transition(userId, id, repository.requeue(userId, id));
+        remember(id, userToken);
+        return task;
     }
 
     /** Accusé de lecture d'une tâche terminée (sans effet sur une tâche non terminée). */
@@ -84,6 +98,21 @@ public class TaskService {
 
     Optional<TaskHandler> handler(String type) {
         return Optional.ofNullable(handlers.get(type));
+    }
+
+    /** Jeton Blue de la dernière création ou relance de la tâche, {@code null} s'il est inconnu (redémarrage). */
+    String userToken(UUID id) {
+        return userTokens.get(id);
+    }
+
+    void forgetUserToken(UUID id) {
+        userTokens.remove(id);
+    }
+
+    private void remember(UUID id, String userToken) {
+        if (userToken != null) {
+            userTokens.put(id, userToken);
+        }
     }
 
     /** Tâche après une transition : 409 si son statut ne la permettait pas, 404 si elle n'existe pas. */

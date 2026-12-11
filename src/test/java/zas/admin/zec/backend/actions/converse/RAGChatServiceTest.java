@@ -45,6 +45,7 @@ import zas.admin.zec.backend.rag.token.TextToken;
 import zas.admin.zec.backend.rag.token.Token;
 import zas.admin.zec.backend.rag.token.TurnTraceToken;
 import zas.admin.zec.backend.tools.ConversationAttachmentTool;
+import zas.admin.zec.backend.tools.TranslationTool;
 import zas.admin.zec.backend.tools.DocumentTool;
 import zas.admin.zec.backend.tools.RAGTool;
 import zas.admin.zec.backend.tools.WorkspaceInferenceMonitoringService;
@@ -78,7 +79,7 @@ class RAGChatServiceTest {
     private final McpToolProvider mcpToolProvider = mock(McpToolProvider.class);
     private final ConversationDossierRepository dossierRepository = mock(ConversationDossierRepository.class);
     private final RAGChatService service = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
-            mock(ConversationAttachmentTool.class), mock(WorkspaceInferenceMonitoringService.class),
+            mock(ConversationAttachmentTool.class), mock(TranslationTool.class), mock(WorkspaceInferenceMonitoringService.class),
             new DocumentToolProperties(10), mock(AttachmentRepository.class),
             new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
             new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
@@ -192,7 +193,7 @@ class RAGChatServiceTest {
         var ragTool = mock(RAGTool.class);
         var monitoring = mock(WorkspaceInferenceMonitoringService.class);
         var withTool = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), ragTool,
-                mock(DocumentTool.class), mock(ConversationAttachmentTool.class), monitoring,
+                mock(DocumentTool.class), mock(ConversationAttachmentTool.class), mock(TranslationTool.class), monitoring,
                 new DocumentToolProperties(10), mock(AttachmentRepository.class),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
@@ -271,6 +272,40 @@ class RAGChatServiceTest {
         assertEquals("", options.getToolContext().get(ToolContextKeys.CTX_WORKSPACE));
         assertTrue(options.getToolCallbacks().stream()
                 .anyMatch(c -> RAGTool.TOOL_NAME.equals(c.getToolDefinition().name())));
+        // zia-translation non configuré : pas de tools de traduction (F7).
+        assertTrue(options.getToolCallbacks().stream()
+                .noneMatch(c -> c.getToolDefinition().name().startsWith("translate_")));
+    }
+
+    /** F7 : zia-translation configuré, les tools de traduction sont offerts et leurs règles suivent le prompt système. */
+    @Test
+    void translationToolsAreOfferedWithTheirRulesWhenTheServiceIsConfigured() {
+        var translationTool = mock(TranslationTool.class);
+        when(translationTool.available()).thenReturn(true);
+        var withTranslation = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP),
+                mock(RAGTool.class), mock(DocumentTool.class), mock(ConversationAttachmentTool.class), translationTool,
+                mock(WorkspaceInferenceMonitoringService.class), new DocumentToolProperties(10),
+                mock(AttachmentRepository.class),
+                new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
+                new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
+                        ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS,
+                        mock(ApplicationEventPublisher.class)), mcpToolProvider, dossierRepository);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        var tokens = withTranslation.answer(question(""), "user-1", HISTORY).collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "fr").render("response_format", "COMPLETE").strip()
+                        + "\n\n" + PROMPTS.get(PromptId.TRANSLATION_RULES, "fr").render(Map.of()).strip(),
+                text(prompt, MessageType.SYSTEM));
+        var names = ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .map(c -> c.getToolDefinition().name()).toList();
+        assertTrue(names.containsAll(List.of("translate_text", "translate_file")), names.toString());
+        var trace = tokens.stream().filter(TurnTraceToken.class::isInstance)
+                .map(t -> ((TurnTraceToken) t).trace()).reduce((first, last) -> last).orElseThrow();
+        assertTrue(trace.prompts().containsKey("translation-rules/fr"), trace.prompts().toString());
     }
 
     /** Outils zia-mcp (V1a) : découverts avec le jeton et la langue du tour, ajoutés aux tools natifs, sans doublon. */

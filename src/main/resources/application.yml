@@ -226,6 +226,15 @@ zia:
     lease: ${ZIA_TASKS_LEASE:2m}
     # Tâches exécutées en même temps par instance.
     concurrency: ${ZIA_TASKS_CONCURRENCY:2}
+# F7 : traduction (jweb-zia-starter vers zia-translation), avec le jeton Blue de l'utilisateur. Sans URL (racine du
+# service, ex. https://gateway-d.zas.admin.ch/zia-trad), les outils de traduction ne sont pas proposés à l'agent.
+jweb:
+  zia:
+    translation:
+      url: ${ZIA_TRANSLATION_URL:}
+      polling:
+        # Durée maximale d'une traduction de document (tâche « Mes tâches »).
+        timeout: ${ZIA_TRANSLATION_TIMEOUT:30m}
 logging:
   level:
     zas.admin.zec: ${LOG_LEVEL_ZEC:INFO}

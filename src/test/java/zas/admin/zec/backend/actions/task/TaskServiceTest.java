@@ -29,7 +29,7 @@ class TaskServiceTest {
         }
 
         @Override
-        public tools.jackson.databind.JsonNode run(Task task) {
+        public tools.jackson.databind.JsonNode run(Task task, String userToken) {
             return null;
         }
     };
@@ -78,7 +78,27 @@ class TaskServiceTest {
         var conflict = assertThrows(TaskException.class, () -> service.cancel(USER, ID));
         assertEquals(HttpStatus.CONFLICT, conflict.getStatus());
         assertEquals("TASK_CANCELLED", conflict.getMessage());
-        assertEquals("TASK_CANCELLED", assertThrows(TaskException.class, () -> service.retry(USER, ID)).getMessage());
+        assertEquals("TASK_CANCELLED", assertThrows(TaskException.class, () -> service.retry(USER, ID, "Bearer t")).getMessage());
+        assertNull(service.userToken(ID));
+    }
+
+    @Test
+    void theUserToken_isKeptInMemoryFromSubmitOrRetry_untilCancelled() {
+        var withToken = service.submit(USER, "conv-1", "summary", "t", null, "Bearer a");
+        var withoutToken = service.submit(USER, "conv-1", "summary", "t", null);
+        assertEquals("Bearer a", service.userToken(withToken.id()));
+        assertNull(service.userToken(withoutToken.id()));
+
+        when(repository.requeue(USER, ID)).thenReturn(true);
+        when(repository.cancel(eq(USER), eq(ID), any())).thenReturn(true);
+        when(repository.find(USER, ID)).thenReturn(Optional.of(task(TaskStatus.QUEUED)));
+        service.retry(USER, ID, "Bearer b");
+        assertEquals("Bearer b", service.userToken(ID));
+        service.cancel(USER, ID);
+        assertNull(service.userToken(ID));
+
+        service.forgetUserToken(withToken.id());
+        assertNull(service.userToken(withToken.id()));
     }
 
     @Test

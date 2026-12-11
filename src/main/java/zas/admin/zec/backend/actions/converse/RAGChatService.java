@@ -41,6 +41,7 @@ import zas.admin.zec.backend.tools.RAGTool;
 import zas.admin.zec.backend.tools.ToolApprovalService;
 import zas.admin.zec.backend.tools.ToolCallRecorder;
 import zas.admin.zec.backend.tools.ToolContextKeys;
+import zas.admin.zec.backend.tools.TranslationTool;
 import zas.admin.zec.backend.tools.WorkspaceInferenceMonitoringService;
 import zas.admin.zec.backend.tools.mcp.McpToolProvider;
 
@@ -57,7 +58,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * Stratégie {@link ChatService} "fonctionnalités complètes" : un unique {@link ChatClient} auquel
  * sont attribués les tools {@link RAGTool} (recherche documentaire sémantique), {@link DocumentTool}
  * (récupération exacte par métadonnées : liens sortants, chunks voisins, processus métier) et
- * {@link ConversationAttachmentTool} (pièces jointes). Le LLM décide lui-même d'invoquer ces tools via
+ * {@link ConversationAttachmentTool} (pièces jointes), et {@link TranslationTool} (traduction, F7) si zia-translation est
+ * configuré. Le LLM décide lui-même d'invoquer ces tools via
  * tool-calling, sauf lorsque le workspace est fourni explicitement dans la question (correction d'une
  * inférence précédente) : une consigne prioritaire est alors ajoutée au message utilisateur courant pour rendre
  * l'appel à {@link RAGTool} obligatoire (et non au system prompt, qui reste identique d'un tour à l'autre).
@@ -91,6 +93,8 @@ public class RAGChatService extends AbstractChatService {
     private final ChatClient internalChatClient;
     /** Callbacks des tools (sans état), créés une fois ; enveloppés à chaque tour par le {@link ToolCallRecorder}. */
     private final ToolCallback[] toolCallbacks;
+    /** Tools de traduction offerts (F7) : zia-translation configuré. */
+    private final boolean translationTools;
     private final WorkspaceInferenceMonitoringService workspaceInferenceMonitoringService;
     private final DocumentToolProperties documentToolProperties;
     private final AttachmentRepository attachmentRepository;
@@ -105,6 +109,7 @@ public class RAGChatService extends AbstractChatService {
                           RAGTool ragTool,
                           DocumentTool documentTool,
                           ConversationAttachmentTool attachmentTool,
+                          TranslationTool translationTool,
                           WorkspaceInferenceMonitoringService workspaceInferenceMonitoringService,
                           DocumentToolProperties documentToolProperties,
                           AttachmentRepository attachmentRepository,
@@ -114,7 +119,10 @@ public class RAGChatService extends AbstractChatService {
                           McpToolProvider mcpToolProvider,
                           ConversationDossierRepository conversationDossierRepository) {
         this.internalChatClient = chatClientBuilder.build();
-        this.toolCallbacks = ToolCallbacks.from(ragTool, attachmentTool, documentTool);
+        this.translationTools = translationTool.available();
+        this.toolCallbacks = translationTools
+                ? ToolCallbacks.from(ragTool, attachmentTool, documentTool, translationTool)
+                : ToolCallbacks.from(ragTool, attachmentTool, documentTool);
         this.mcpToolProvider = mcpToolProvider;
         this.conversationDossierRepository = conversationDossierRepository;
         this.workspaceInferenceMonitoringService = workspaceInferenceMonitoringService;
@@ -367,8 +375,9 @@ public class RAGChatService extends AbstractChatService {
     }
 
     /**
-     * Prompt système de l'agent, suivi des règles de l'outil des documents d'un assuré s'il est offert, puis de celles de
-     * la lecture d'un document (F9e) : stable pour une configuration donnée (prefix caching).
+     * Prompt système de l'agent, suivi des règles des tools de traduction s'ils sont offerts (F7), de celles de l'outil
+     * des documents d'un assuré s'il est offert, puis de celles de la lecture d'un document (F9e) : stable pour une
+     * configuration donnée (prefix caching).
      */
     private String agenticSystemPrompt(Question question, boolean insuredDocumentsTool, boolean documentReadingTool,
                                        Map<String, Object> toolContext) {
@@ -377,6 +386,11 @@ public class RAGChatService extends AbstractChatService {
         Prompt prompt = promptRegistry.get(PromptId.AGENTIC_SYSTEM, question.language());
         ToolContextKeys.recordPrompt(toolContext, prompt);
         String system = prompt.render("response_format", question.responseFormat());
+        if (translationTools) {
+            Prompt translationRules = promptRegistry.get(PromptId.TRANSLATION_RULES, question.language());
+            ToolContextKeys.recordPrompt(toolContext, translationRules);
+            system = system.strip() + "\n\n" + translationRules.render(Map.of()).strip();
+        }
         if (!insuredDocumentsTool) {
             return system;
         }
