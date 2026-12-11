@@ -73,12 +73,15 @@ class TaskRepositoryIT extends AbstractDocumentLookupIT {
     }
 
     @Test
-    void expiredLeasesFail_renewedOnesKeepRunning() {
+    void expiredLeasesFail_onlyTheCurrentExecutionRenewsItsLease() {
         var renewed = insert(USER, null, T0);
         var expired = insert(USER, null, T0.plusSeconds(1));
-        repository.claim(2, T0, T0.plusSeconds(10));
+        var claimed = repository.claim(2, T0, T0.plusSeconds(10)).stream()
+                .filter(task -> task.id().equals(renewed.id())).findFirst().orElseThrow();
+        var staleExecution = new Task(expired.id(), USER, null, "test", "Tâche", TaskStatus.RUNNING, null, null, null, 0,
+                T0, T0, null, null);
 
-        repository.renewLeases(Set.of(renewed.id()), T0.plusSeconds(100));
+        repository.renewLeases(Set.of(claimed, staleExecution), T0.plusSeconds(100));
         repository.renewLeases(Set.of(), T0.plusSeconds(100));
         assertEquals(1, repository.failExpired(T0.plusSeconds(50), "interrompue"));
 
@@ -127,6 +130,9 @@ class TaskRepositoryIT extends AbstractDocumentLookupIT {
 
         assertEquals(List.of(newer.id(), older.id(), queued.id()), ids(repository.findByUser(USER, false)));
         assertEquals(List.of(newer.id(), older.id()), ids(repository.findByUser(USER, true)));
+        var listed = repository.findByUser(USER, false).getLast();
+        assertNull(listed.input(), "liste : sans l'entrée");
+        assertNotNull(repository.find(USER, queued.id()).orElseThrow().input());
 
         repository.markSeen(USER, older.id(), T0);
         repository.markSeen(USER, queued.id(), T0);

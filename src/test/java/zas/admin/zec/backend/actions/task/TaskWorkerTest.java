@@ -59,7 +59,7 @@ class TaskWorkerTest {
         verify(repository).failExpired(any(), eq(TaskWorker.INTERRUPTED));
 
         worker.poll();
-        verify(repository).renewLeases(eq(Set.of(first.id(), second.id())), any());
+        verify(repository).renewLeases(eq(Set.of(first, second)), any());
         verify(repository, times(1)).claim(anyInt(), any(), any());
 
         executor.runAll();
@@ -69,6 +69,24 @@ class TaskWorkerTest {
 
         worker.poll();
         verify(repository, times(2)).claim(eq(2), any(), any());
+    }
+
+    @Test
+    void aCancelledThenRetriedTask_isTrackedPerExecution() {
+        var cancelled = task("ok", "a");
+        var retried = new Task(cancelled.id(), "user-a", null, "ok", "a", TaskStatus.RUNNING, null, null, null, 2,
+                Instant.EPOCH, Instant.EPOCH, null, null);
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(cancelled), List.of(retried), List.of());
+
+        worker.poll();
+        worker.poll();
+        worker.poll();
+        verify(repository).renewLeases(eq(Set.of(cancelled, retried)), any());
+        verify(repository).claim(eq(1), any(), any());
+
+        executor.runOne();
+        worker.poll();
+        verify(repository).renewLeases(eq(Set.of(retried)), any());
     }
 
     @Test
@@ -131,6 +149,10 @@ class TaskWorkerTest {
     private static final class ManualExecutor extends AbstractExecutorService {
         private final List<Runnable> pending = new ArrayList<>();
         private boolean shutdown;
+
+        void runOne() {
+            pending.removeFirst().run();
+        }
 
         void runAll() {
             var batch = List.copyOf(pending);

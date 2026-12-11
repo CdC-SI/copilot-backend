@@ -29,6 +29,8 @@ public class TaskRepository {
     private static final String COLUMNS = """
             id, user_uuid, conversation_uuid, type, title, status, input, result, error, attempt,
             created_at, started_at, finished_at, seen_at""";
+    /** Liste : métadonnées seules, l'entrée et le résultat sont lus au détail. */
+    private static final String SUMMARY_COLUMNS = COLUMNS.replace("input, result", "NULL AS input, NULL AS result");
     private static final String FINISHED = "('SUCCEEDED', 'FAILED', 'CANCELLED')";
 
     private final JdbcTemplate jdbcTemplate;
@@ -72,7 +74,7 @@ public class TaskRepository {
     /** Tâches de l'utilisateur, des plus récentes aux plus anciennes ; {@code unseen} : terminées et pas encore vues. */
     public List<Task> findByUser(String userId, boolean unseen) {
         var filter = unseen ? " AND status IN " + FINISHED + " AND seen_at IS NULL" : "";
-        return jdbcTemplate.query("SELECT " + COLUMNS + " FROM task WHERE user_uuid = ?" + filter
+        return jdbcTemplate.query("SELECT " + SUMMARY_COLUMNS + " FROM task WHERE user_uuid = ?" + filter
                 + " ORDER BY created_at DESC LIMIT " + LIST_LIMIT, rowMapper, userId);
     }
 
@@ -87,17 +89,19 @@ public class TaskRepository {
                 rowMapper, Timestamp.from(now), Timestamp.from(leaseUntil), limit);
     }
 
-    /** Prolonge le bail des tâches encore en cours parmi {@code ids}. */
+    /** Prolonge le bail des exécutions ({@code id}, {@code attempt}) encore en cours parmi {@code executions}. */
     @Transactional
-    public void renewLeases(Collection<UUID> ids, Instant leaseUntil) {
-        if (ids.isEmpty()) {
+    public void renewLeases(Collection<Task> executions, Instant leaseUntil) {
+        if (executions.isEmpty()) {
             return;
         }
         jdbcTemplate.update(connection -> {
-            var statement = connection.prepareStatement(
-                    "UPDATE task SET lease_until = ? WHERE status = 'RUNNING' AND id = ANY(?)");
+            var statement = connection.prepareStatement("""
+                    UPDATE task SET lease_until = ?
+                    WHERE status = 'RUNNING' AND (id, attempt) IN (SELECT * FROM unnest(?::uuid[], ?::int[]))""");
             statement.setTimestamp(1, Timestamp.from(leaseUntil));
-            statement.setArray(2, connection.createArrayOf("uuid", ids.toArray()));
+            statement.setArray(2, connection.createArrayOf("uuid", executions.stream().map(Task::id).toArray()));
+            statement.setArray(3, connection.createArrayOf("integer", executions.stream().map(Task::attempt).toArray()));
             return statement;
         });
     }

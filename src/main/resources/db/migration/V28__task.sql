@@ -20,3 +20,4 @@ CREATE TABLE task (
 
 CREATE INDEX idx_task_user ON task (user_uuid, created_at DESC);
 CREATE INDEX idx_task_queued ON task (created_at) WHERE status = 'QUEUED';
+CREATE INDEX idx_task_running_lease ON task (lease_until) WHERE status = 'RUNNING';

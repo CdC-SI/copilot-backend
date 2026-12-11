@@ -3,7 +3,9 @@ package zas.admin.zec.backend.actions.task;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import zas.admin.zec.backend.config.properties.TaskProperties;
@@ -11,7 +13,6 @@ import zas.admin.zec.backend.persistence.repository.TaskRepository;
 
 import java.time.Instant;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,7 +22,9 @@ import java.util.concurrent.RejectedExecutionException;
  * Exécute les tâches en attente (F8). À chaque passage : prolonge le bail des tâches en cours sur cette instance, passe
  * en échec celles dont le bail est échu (instance arrêtée : pas de relance automatique, une tâche peut avoir des
  * effets), puis réserve des tâches dans la limite de {@code zia.tasks.concurrency}. Plusieurs
- * instances se partagent la file sans doublon ({@code FOR UPDATE SKIP LOCKED}).
+ * instances se partagent la file sans doublon ({@code FOR UPDATE SKIP LOCKED}). Ordonnanceur dédié : une autre tâche
+ * planifiée ne retarde pas le renouvellement des baux. Une exécution est suivie par ({@code id}, {@code attempt}) : une
+ * tâche annulée puis relancée peut avoir deux exécutions, dont seule la dernière garde son bail.
  */
 @Slf4j
 @Component
@@ -36,7 +39,7 @@ public class TaskWorker {
     private final TaskService service;
     private final TaskProperties properties;
     private final ExecutorService executor;
-    private final Set<UUID> running = ConcurrentHashMap.newKeySet();
+    private final Set<Task> running = ConcurrentHashMap.newKeySet();
 
     @Autowired
     public TaskWorker(TaskRepository repository, TaskService service, TaskProperties properties) {
@@ -50,7 +53,15 @@ public class TaskWorker {
         this.executor = executor;
     }
 
-    @Scheduled(fixedDelayString = "${zia.tasks.poll-interval:2s}")
+    @Bean
+    static ThreadPoolTaskScheduler taskWorkerScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("task-worker-");
+        return scheduler;
+    }
+
+    @Scheduled(fixedDelayString = "${zia.tasks.poll-interval:2s}", scheduler = "taskWorkerScheduler")
     public void poll() {
         try {
             var now = Instant.now();
@@ -76,11 +87,11 @@ public class TaskWorker {
     }
 
     private void dispatch(Task task) {
-        running.add(task.id());
+        running.add(task);
         try {
             executor.execute(() -> execute(task));
         } catch (RejectedExecutionException e) {
-            running.remove(task.id());
+            running.remove(task);
             log.warn("Tâche {} non exécutée (arrêt en cours)", task.id());
         }
     }
@@ -100,7 +111,7 @@ public class TaskWorker {
             log.error("Tâche {} ({}) en échec", task.id(), task.type(), e);
             finish(task, TaskStatus.FAILED, null, UNEXPECTED_ERROR);
         } finally {
-            running.remove(task.id());
+            running.remove(task);
         }
     }
 
