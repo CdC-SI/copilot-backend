@@ -177,7 +177,7 @@ class TaskWorkerTest {
         var retried = new Task(task.id(), "user-a", null, "ok", "a", TaskStatus.RUNNING, null, null, null, 2,
                 Instant.EPOCH, Instant.EPOCH, null, null);
         when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(first), List.of(retried));
-        when(repository.find("user-a", task.id())).thenReturn(Optional.of(first));
+        when(repository.find("user-a", task.id())).thenReturn(Optional.of(cancelled(first)));
         when(repository.requeue("user-a", task.id())).thenReturn(true);
 
         tokenWorker.poll();                              // exécution 1 réservée, pas encore démarrée
@@ -197,7 +197,7 @@ class TaskWorkerTest {
                 new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
         var task = service.submit("user-a", null, "ok", "a", null, "old");
         when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(running(task)));
-        when(repository.find("user-a", task.id())).thenReturn(Optional.of(task));
+        when(repository.find("user-a", task.id())).thenReturn(Optional.of(cancelled(running(task))));
         when(repository.requeue("user-a", task.id())).thenReturn(true);
         duringRun = () -> service.retry("user-a", task.id(), "new");
 
@@ -241,6 +241,11 @@ class TaskWorkerTest {
     void shutdown_stopsTheExecutor() {
         worker.shutdown();
         assertTrue(executor.isShutdown());
+    }
+
+    private static Task cancelled(Task task) {
+        return new Task(task.id(), task.userId(), null, task.type(), task.title(), TaskStatus.CANCELLED, null, null, null,
+                task.attempt(), Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, null);
     }
 
     private static Task running(Task task) {

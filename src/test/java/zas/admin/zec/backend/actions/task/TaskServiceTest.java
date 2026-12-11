@@ -94,7 +94,7 @@ class TaskServiceTest {
 
         when(repository.requeue(USER, ID)).thenReturn(true);
         when(repository.cancel(eq(USER), eq(ID), any())).thenReturn(true);
-        when(repository.find(USER, ID)).thenReturn(Optional.of(task(TaskStatus.QUEUED)));
+        when(repository.find(USER, ID)).thenReturn(Optional.of(task(TaskStatus.FAILED)));
         service.retry(USER, ID, "******");
         assertEquals("******", service.userToken(ID).value());
         service.cancel(USER, ID);
@@ -142,6 +142,22 @@ class TaskServiceTest {
         doReturn(true).when(repository).requeue(USER, ID);
         service.retry(USER, ID, null);
         assertNull(service.userToken(ID));
+    }
+
+    @Test
+    void retryOfAQueuedOrRunningTask_isRefusedWithoutTouchingItsToken() {
+        var task = service.submit(USER, "conv-1", "summary", "t", null, "******");
+        var token = service.userToken(task.id());
+        when(repository.find(USER, task.id())).thenReturn(Optional.of(task), Optional.of(new Task(task.id(), USER,
+                "conv-1", "summary", "t", TaskStatus.RUNNING, null, null, null, 1, Instant.EPOCH, null, null, null)));
+
+        assertEquals("TASK_QUEUED", assertThrows(TaskException.class,
+                () -> service.retry(USER, task.id(), "other")).getMessage());
+        assertEquals("TASK_RUNNING", assertThrows(TaskException.class,
+                () -> service.retry(USER, task.id(), "other")).getMessage());
+
+        assertSame(token, service.userToken(task.id(), 1));
+        verify(repository, never()).requeue(any(), any());
     }
 
     @Test

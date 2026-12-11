@@ -117,6 +117,10 @@ public class TaskService {
     /** Relance une tâche en échec ou annulée ; {@code userToken} : jeton Blue de la requête. */
     public Task retry(String userId, UUID id, String userToken) {
         var current = get(userId, id);
+        if (current.status() != TaskStatus.FAILED && current.status() != TaskStatus.CANCELLED) {
+            // Refus avant toute publication : le jeton d'une exécution en attente ou en cours reste intact.
+            throw TaskException.conflict(current.status());
+        }
         var token = userToken == null ? null : new TaskToken(userToken, userId, current.conversationId(),
                 current.attempt() + 1);
         var previous = token == null ? null : userTokens.put(id, token);
