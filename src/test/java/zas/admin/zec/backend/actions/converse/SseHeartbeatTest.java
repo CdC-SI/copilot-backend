@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.codec.ServerSentEvent;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 import zas.admin.zec.backend.config.properties.ConversationStreamProperties;
 
 import java.time.Duration;
@@ -23,10 +24,13 @@ class SseHeartbeatTest {
     @Test
     @DisplayName("flux silencieux : commentaires réguliers, puis fin avec le flux")
     void heartbeatsWhileSilent() {
+        // Source et heartbeats sur le même thread : aucun tick ne peut s'intercaler entre la donnée et la fin du flux.
+        var scheduler = Schedulers.newSingle("heartbeat-test");
         var silent = Flux.just(ServerSentEvent.builder("Bonjour").event("text_delta").build())
-                .delaySubscription(INTERVAL.multipliedBy(6));
+                .delaySubscription(INTERVAL.multipliedBy(6), scheduler);
 
-        var received = SseHeartbeat.withHeartbeat(silent, INTERVAL).collectList().block(Duration.ofSeconds(5));
+        var received = SseHeartbeat.withHeartbeat(silent, INTERVAL, scheduler).collectList().block(Duration.ofSeconds(5));
+        scheduler.dispose();
 
         assertNotNull(received);
         var last = received.getLast();

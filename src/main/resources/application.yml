@@ -219,6 +219,13 @@ zia:
     stream:
       # Commentaire SSE envoyé pendant les silences du flux : la gateway coupe une connexion inactive au bout de 30 s.
       heartbeat-interval: ${ZIA_SSE_HEARTBEAT_INTERVAL:15s}
+  # F8 : tâches longues en arrière-plan (« Mes tâches »), file en base partagée entre les instances.
+  tasks:
+    poll-interval: ${ZIA_TASKS_POLL_INTERVAL:2s}
+    # Bail d'une tâche en cours, renouvelé à chaque passage ; échu (instance arrêtée), la tâche passe en échec.
+    lease: ${ZIA_TASKS_LEASE:2m}
+    # Tâches exécutées en même temps par instance.
+    concurrency: ${ZIA_TASKS_CONCURRENCY:2}
 logging:
   level:
     zas.admin.zec: ${LOG_LEVEL_ZEC:INFO}

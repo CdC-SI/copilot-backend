@@ -32,6 +32,7 @@ import zas.admin.zec.backend.persistence.entity.ConversationTitleEntity;
 import zas.admin.zec.backend.persistence.entity.MessageEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
+import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
@@ -79,6 +80,8 @@ class ConversationServiceTest {
     private ToolApprovalGrantRepository approvalGrants;
     @Mock
     private ConversationDossierRepository dossierRepository;
+    @Mock
+    private TaskRepository taskRepository;
 
     private ConversationService service;
 
@@ -91,7 +94,8 @@ class ConversationServiceTest {
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 10,
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1)), approvalGrants),
-                new PromptRegistry(), memory, dossierRepository);
+                new PromptRegistry(), memory, dossierRepository,
+                taskRepository);
     }
 
     @Test
@@ -140,7 +144,7 @@ class ConversationServiceTest {
     }
 
     @Test
-    @DisplayName("suppression : jobs d'extraction annulés, pièces jointes, messages, titre, résumé, autorisations de tools et dossier supprimés")
+    @DisplayName("suppression : jobs d'extraction annulés, pièces jointes, messages, titre, résumé, autorisations de tools, dossier et tâches supprimés")
     void delete() {
         when(attachmentRepository.findPendingJobIdsByConversation(USER, CONVERSATION)).thenReturn(List.of("job-1"));
 
@@ -153,6 +157,7 @@ class ConversationServiceTest {
         verify(memory).forget(USER, CONVERSATION);
         verify(approvalGrants).deleteAll(USER, CONVERSATION);
         verify(dossierRepository).delete(USER, CONVERSATION);
+        verify(taskRepository).deleteByConversation(USER, CONVERSATION);
     }
 
     @Test

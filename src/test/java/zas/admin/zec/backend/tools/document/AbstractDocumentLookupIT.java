@@ -48,7 +48,10 @@ import java.util.Map;
         "nuxeo.url=http://127.0.0.1:1",
         "nuxeo.username=test",
         "nuxeo.password=test",
-        "logging.level.org.springframework=INFO"
+        "logging.level.org.springframework=INFO",
+        // F8 : le worker des tâches ne réserve rien pendant les tests (TaskRepositoryIT pilote les transitions).
+        "zia.tasks.concurrency=0",
+        "zia.tasks.poll-interval=1h"
 })
 @Import(LocalConfig.class)
 @Transactional

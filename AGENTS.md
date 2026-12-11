@@ -126,6 +126,13 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   pièce jointe de ses conversations, processus ; fichier public réservé aux utilisateurs internes. Inconnu ou
   inaccessible → 404 (indistinguables). `/api/sources/{name}` désigne les sources de workspace. Tout accès à un
   `temp_source_document` passe par le propriétaire (`user_uuid`) : jamais de recherche par nom de fichier seul.
+- **Tâches longues** (F8, `actions/task`) : un usage déclare un `TaskHandler` (bean, `type()` unique) et crée la tâche
+  par `TaskService.submit` (entrée JSON, conversation facultative : tâche supprimée avec elle). `TaskWorker` exécute la
+  file en base (`task`, réservation `FOR UPDATE SKIP LOCKED`, `zia.tasks.concurrency` par instance) sous bail renouvelé ;
+  bail échu (instance arrêtée) : échec, jamais de relance automatique (effets en double). Le handler renvoie le résultat
+  JSON ou lève `TaskFailedException` (message affiché à l'utilisateur) ; il tourne sans requête ni jeton Blue de
+  l'utilisateur. Annuler une tâche en cours n'interrompt pas le handler : son issue est ignorée (`attempt`).
+  API `/api/tasks` (« Mes tâches », `?unseen=true` pour les notifications, `cancel`, `retry`, `seen`).
 
 ## Bonnes pratiques
 

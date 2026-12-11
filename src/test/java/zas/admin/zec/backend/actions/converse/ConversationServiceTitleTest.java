@@ -26,6 +26,7 @@ import zas.admin.zec.backend.config.properties.AttachmentOcrProperties;
 import zas.admin.zec.backend.persistence.entity.ConversationTitleEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
+import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 
@@ -65,7 +66,8 @@ class ConversationServiceTitleTest {
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 1000,
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
-                new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class));
+                new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class),
+                mock(TaskRepository.class));
     }
 
     @Test
