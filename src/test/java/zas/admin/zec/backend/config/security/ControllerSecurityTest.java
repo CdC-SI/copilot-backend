@@ -51,6 +51,10 @@ import zas.admin.zec.backend.actions.converse.ConversationService;
 import zas.admin.zec.backend.actions.convert.SumexInvoiceToXmlTemplateService;
 import zas.admin.zec.backend.actions.dossier.DossierController;
 import zas.admin.zec.backend.actions.dossier.DossierService;
+import zas.admin.zec.backend.actions.task.Task;
+import zas.admin.zec.backend.actions.task.TaskController;
+import zas.admin.zec.backend.actions.task.TaskService;
+import zas.admin.zec.backend.actions.task.TaskStatus;
 import zas.admin.zec.backend.actions.convert.SumexInvoicesController;
 import zas.admin.zec.backend.actions.parametrize.SettingController;
 import zas.admin.zec.backend.actions.parametrize.SettingService;
@@ -93,6 +97,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -134,7 +139,8 @@ class ControllerSecurityTest {
             ConversationController.class, VisualizeController.class, UserController.class,
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
-            SummarizeController.class, DocumentController.class, DossierController.class})
+            SummarizeController.class, DocumentController.class, DossierController.class,
+        TaskController.class})
     @EnableConfigurationProperties(ConversationStreamProperties.class)
     static class Config {
     }
@@ -169,6 +175,7 @@ class ControllerSecurityTest {
     @MockitoBean UploadService uploadService;
     @MockitoBean DocumentRetentionConfigService documentRetentionConfigService;
     @MockitoBean DossierService dossierService;
+    @MockitoBean TaskService taskService;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -251,6 +258,11 @@ class ControllerSecurityTest {
             doReturn("uuid-" + persona.username).when(userService).getUuid(persona.username);
             when(userService.hasAccessToInternalDocuments("uuid-" + persona.username)).thenReturn(persona.internal);
         }
+        var task = new Task(UUID.randomUUID(), "uuid", null, "t", "Tâche", TaskStatus.QUEUED, null, null, null,
+                0, Instant.EPOCH, null, null, null);
+        when(taskService.get(anyString(), any())).thenReturn(task);
+        when(taskService.cancel(anyString(), any())).thenReturn(task);
+        when(taskService.retry(anyString(), any())).thenReturn(task);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -474,6 +486,13 @@ class ControllerSecurityTest {
         list.add(get("/api/conversations/{conversationId}/dossier/person", Access.DOSSIER, "c1"));
         list.add(get("/api/conversations/{conversationId}/dossier/documents", Access.DOSSIER, "c1"));
         list.add(get("/api/conversations/{conversationId}/dossier/documents/{externalId}/file", Access.DOSSIER, "c1", "e1"));
+        // Mes tâches (F8)
+        var taskId = "00000000-0000-0000-0000-000000000001";
+        list.add(get("/api/tasks", Access.USER));
+        list.add(get("/api/tasks/{id}", Access.USER, taskId));
+        list.add(call(HttpMethod.POST, "/api/tasks/{id}/cancel", Access.USER, taskId));
+        list.add(call(HttpMethod.POST, "/api/tasks/{id}/retry", Access.USER, taskId));
+        list.add(call(HttpMethod.POST, "/api/tasks/{id}/seen", Access.USER, taskId));
         // Feedbacks des réponses et des sources
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")

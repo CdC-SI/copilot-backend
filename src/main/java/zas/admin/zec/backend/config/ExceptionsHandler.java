@@ -16,6 +16,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import zas.admin.zec.backend.actions.converse.ConversationConflictException;
 import zas.admin.zec.backend.actions.dossier.DossierException;
+import zas.admin.zec.backend.actions.task.TaskException;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
 
 import java.util.Collection;
@@ -88,6 +89,12 @@ public class ExceptionsHandler {
         }
         // Content-Type explicite : la requête du PDF accepte application/pdf, pas le JSON de l'erreur.
         return response.body(body(e.getStatus(), e.getMessage(), request, null));
+    }
+
+    @ExceptionHandler(TaskException.class)
+    public ResponseEntity<Map<String, Object>> handleTaskException(HttpServletRequest request, TaskException e) {
+        log.debug("Tâche ({}) : {} {}", e.getStatus().value(), e.getMessage(), request.getRequestURI());
+        return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
     }
 
     private static String joinMessages(Collection<? extends MessageSourceResolvable> errors) {

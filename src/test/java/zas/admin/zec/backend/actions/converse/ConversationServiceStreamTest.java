@@ -33,6 +33,7 @@ import zas.admin.zec.backend.persistence.entity.ConversationTitleEntity;
 import zas.admin.zec.backend.persistence.entity.MessageEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
+import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 import zas.admin.zec.backend.rag.ChatStatus;
@@ -116,7 +117,7 @@ class ConversationServiceStreamTest {
                 new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 1000,
                         Duration.ofSeconds(5), Duration.ofHours(1)), registry, approvals, new PromptRegistry(), memory,
-                mock(ConversationDossierRepository.class));
+                mock(ConversationDossierRepository.class), mock(TaskRepository.class));
     }
 
     @Test
