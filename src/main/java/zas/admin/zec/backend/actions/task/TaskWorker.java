@@ -107,7 +107,7 @@ public class TaskWorker {
     }
 
     private void execute(Task task) {
-        var token = service.userToken(task.id());
+        var token = service.userToken(task.id(), task.attempt());
         try {
             var handler = service.handler(task.type()).orElseThrow(() -> new TaskFailedException(UNKNOWN_TYPE));
             log.info("Tâche {} ({}) démarrée, exécution {}", task.id(), task.type(), task.attempt());

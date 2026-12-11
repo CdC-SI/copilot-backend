@@ -22,8 +22,8 @@ import java.util.stream.Collectors;
  * consultation, annulation, relance et accusé de lecture (« Mes tâches »). L'exécution revient au {@link TaskWorker}.
  * Le jeton Blue de la requête qui crée ou relance une tâche est gardé en mémoire, jamais persisté, pour les appels
  * faits par son handler au nom de l'utilisateur : il est perdu au redémarrage de l'instance. Chaque création ou relance
- * publie son propre {@link TaskToken} avant que la tâche soit réservable, et une exécution ou une annulation ne retire
- * que celui qu'elle a lu : une relance concurrente garde le sien.
+ * publie son propre {@link TaskToken} avant que la tâche soit réservable, réservé aux exécutions qui la suivent ; une
+ * exécution ou une annulation ne retire que celui qu'elle a lu : une relance concurrente garde le sien.
  */
 @Service
 public class TaskService {
@@ -34,16 +34,21 @@ public class TaskService {
     private final Map<String, TaskHandler> handlers;
     private final Map<UUID, TaskToken> userTokens = new ConcurrentHashMap<>();
 
-    /** Jeton Blue d'une création ou relance ; comparé par identité pour ne retirer que celui qu'on a lu. */
+    /**
+     * Jeton Blue d'une création ou relance, pour les exécutions à partir de {@code firstAttempt} ; comparé par identité
+     * pour ne retirer que celui qu'on a lu.
+     */
     static final class TaskToken {
         private final String value;
         private final String userId;
         private final String conversationId;
+        private final int firstAttempt;
 
-        private TaskToken(String value, String userId, String conversationId) {
+        private TaskToken(String value, String userId, String conversationId, int firstAttempt) {
             this.value = value;
             this.userId = userId;
             this.conversationId = conversationId;
+            this.firstAttempt = firstAttempt;
         }
 
         String value() {
@@ -79,7 +84,7 @@ public class TaskService {
         var shortTitle = title.length() > TITLE_MAX_LENGTH ? title.substring(0, TITLE_MAX_LENGTH) : title;
         var task = new Task(UUID.randomUUID(), userId, conversationId, type, shortTitle, TaskStatus.QUEUED, input, null,
                 null, 0, Instant.now(), null, null, null);
-        var token = userToken == null ? null : new TaskToken(userToken, userId, conversationId);
+        var token = userToken == null ? null : new TaskToken(userToken, userId, conversationId, 1);
         if (token != null) {
             userTokens.put(task.id(), token);
         }
@@ -103,7 +108,7 @@ public class TaskService {
 
     /** Annule une tâche en attente ou en cours (une exécution en cours s'achève, mais son issue est ignorée). */
     public Task cancel(String userId, UUID id) {
-        var token = userTokens.get(id);
+        var token = userToken(id);
         var task = transition(userId, id, repository.cancel(userId, id, Instant.now()));
         forgetUserToken(id, token);
         return task;
@@ -112,7 +117,8 @@ public class TaskService {
     /** Relance une tâche en échec ou annulée ; {@code userToken} : jeton Blue de la requête. */
     public Task retry(String userId, UUID id, String userToken) {
         var current = get(userId, id);
-        var token = userToken == null ? null : new TaskToken(userToken, userId, current.conversationId());
+        var token = userToken == null ? null : new TaskToken(userToken, userId, current.conversationId(),
+                current.attempt() + 1);
         var previous = token == null ? null : userTokens.put(id, token);
         var applied = false;
         try {
@@ -160,6 +166,15 @@ public class TaskService {
     /** Jeton Blue de la dernière création ou relance de la tâche, {@code null} s'il est inconnu (redémarrage). */
     TaskToken userToken(UUID id) {
         return userTokens.get(id);
+    }
+
+    /**
+     * Jeton de l'exécution {@code attempt} : {@code null} si celui de la tâche est réservé à une relance ultérieure
+     * (exécution annulée puis relancée avant son démarrage).
+     */
+    TaskToken userToken(UUID id, int attempt) {
+        var token = userTokens.get(id);
+        return token != null && token.firstAttempt <= attempt ? token : null;
     }
 
     /** Oublie {@code token} s'il est toujours celui de la tâche (sans effet si une relance l'a remplacé). */

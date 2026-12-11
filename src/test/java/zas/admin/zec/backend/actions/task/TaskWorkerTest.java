@@ -10,6 +10,7 @@ import zas.admin.zec.backend.persistence.repository.TaskRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -164,6 +165,29 @@ class TaskWorkerTest {
         assertNull(service.userToken(recorded.id()));
         // Issue ignorée (annulée entre-temps) : le jeton de cette exécution est oublié aussi.
         assertNull(service.userToken(ignored.id()));
+    }
+
+    @Test
+    void anExecutionCancelledAndRetriedBeforeItStarts_leavesTheTokenToTheRetry() {
+        var service = new TaskService(repository, List.of(handler));
+        var tokenWorker = new TaskWorker(repository, service,
+                new TaskProperties(Duration.ofSeconds(2), Duration.ofMinutes(2), 2), executor);
+        var task = service.submit("user-a", null, "ok", "a", null, "old");
+        var first = running(task);
+        var retried = new Task(task.id(), "user-a", null, "ok", "a", TaskStatus.RUNNING, null, null, null, 2,
+                Instant.EPOCH, Instant.EPOCH, null, null);
+        when(repository.claim(anyInt(), any(), any())).thenReturn(List.of(first), List.of(retried));
+        when(repository.find("user-a", task.id())).thenReturn(Optional.of(first));
+        when(repository.requeue("user-a", task.id())).thenReturn(true);
+
+        tokenWorker.poll();                              // exécution 1 réservée, pas encore démarrée
+        service.retry("user-a", task.id(), "new");       // annulée puis relancée entre-temps
+        executor.runOne();                               // l'exécution 1 démarre : le jeton n'est pas le sien
+        assertEquals("new", service.userToken(task.id()).value());
+        tokenWorker.poll();
+        executor.runAll();
+
+        assertEquals(Arrays.asList(null, "new"), tokens);
     }
 
     @Test
