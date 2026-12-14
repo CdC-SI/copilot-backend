@@ -42,6 +42,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Export d'un document (F4a2) : Markdown (CommonMark et tableaux GFM) vers DOCX (POI) ou PDF (openhtmltopdf). Le HTML
@@ -99,13 +100,20 @@ public class ArtifactExporter {
     private static final String MONOSPACE = "Courier New";
     private static final int[] HEADING_SIZES = {18, 15, 13, 12, 11, 11};
     private static final int INDENT_TWIPS = 360;
+    /** Caractères interdits en XML 1.0 (DOCX et XHTML du PDF), un saut de page copié-collé par exemple. */
+    private static final Pattern XML_INVALID =
+            Pattern.compile("[^\\t\\n\\r\\x{20}-\\x{D7FF}\\x{E000}-\\x{FFFD}\\x{10000}-\\x{10FFFF}]");
 
     public byte[] export(Artifact artifact, Format format) {
-        var document = PARSER.parse(artifact.content());
+        var document = PARSER.parse(xmlSafe(artifact.content()));
         return switch (format) {
             case DOCX -> docx(document);
-            case PDF -> pdf(artifact.title(), document);
+            case PDF -> pdf(xmlSafe(artifact.title()), document);
         };
+    }
+
+    private static String xmlSafe(String text) {
+        return XML_INVALID.matcher(text).replaceAll(" ");
     }
 
     private static byte[] pdf(String title, Node document) {
@@ -149,11 +157,7 @@ public class ArtifactExporter {
 
         private void block(Node node, int indent) {
             switch (node) {
-                case Heading heading -> {
-                    var paragraph = paragraph(indent);
-                    var size = HEADING_SIZES[Math.min(heading.getLevel(), HEADING_SIZES.length) - 1];
-                    inlines(paragraph, heading, new Style(true, false, size));
-                }
+                case Heading heading -> inlines(paragraph(indent), heading, headingStyle(heading));
                 case Paragraph p -> inlines(paragraph(indent), p, Style.PLAIN);
                 case BulletList list -> items(list, indent, null);
                 case OrderedList list -> items(list, indent, list.getMarkerStartNumber());
@@ -171,19 +175,28 @@ public class ArtifactExporter {
             int number = start == null ? 0 : start;
             for (var item = list.getFirstChild(); item != null; item = item.getNext()) {
                 var marker = start == null ? "• " : (number++) + ". ";
-                boolean first = true;
-                for (var child = item.getFirstChild(); child != null; child = child.getNext()) {
-                    if (first && child instanceof Paragraph p) {
-                        var paragraph = paragraph(indent + 1);
-                        paragraph.setIndentationHanging(INDENT_TWIPS);
-                        paragraph.createRun().setText(marker);
-                        inlines(paragraph, p, Style.PLAIN);
-                    } else {
-                        block(child, indent + 1);
+                var first = item.getFirstChild();
+                var paragraph = paragraph(indent + 1);
+                paragraph.setIndentationHanging(INDENT_TWIPS);
+                paragraph.createRun().setText(marker);
+                // Le marqueur ouvre le premier paragraphe ou titre ; avant tout autre bloc, il occupe sa propre ligne.
+                switch (first) {
+                    case Paragraph p -> inlines(paragraph, p, Style.PLAIN);
+                    case Heading h -> inlines(paragraph, h, headingStyle(h));
+                    case null, default -> {
+                        if (first != null) {
+                            block(first, indent + 1);
+                        }
                     }
-                    first = false;
+                }
+                for (var child = first == null ? null : first.getNext(); child != null; child = child.getNext()) {
+                    block(child, indent + 1);
                 }
             }
+        }
+
+        private static Style headingStyle(Heading heading) {
+            return new Style(true, false, HEADING_SIZES[Math.min(heading.getLevel(), HEADING_SIZES.length) - 1]);
         }
 
         private void code(String literal, int indent) {
@@ -275,7 +288,13 @@ public class ArtifactExporter {
             hyperlink.setColor("0563C1");
             hyperlink.setUnderline(UnderlinePatterns.SINGLE);
             style.apply(hyperlink);
-            hyperlink.setText(text(link));
+            var lines = text(link).split("\n", -1);
+            for (int i = 0; i < lines.length; i++) {
+                if (i > 0) {
+                    hyperlink.addBreak();
+                }
+                hyperlink.setText(lines[i]);
+            }
         }
 
         private static String text(Node parent) {
@@ -284,6 +303,8 @@ public class ArtifactExporter {
                 switch (node) {
                     case Text t -> text.append(t.getLiteral());
                     case Code c -> text.append(c.getLiteral());
+                    case HtmlInline h -> text.append(h.getLiteral());
+                    case HardLineBreak ignored -> text.append('\n');
                     case SoftLineBreak ignored -> text.append(' ');
                     default -> text.append(text(node));
                 }

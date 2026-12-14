@@ -132,6 +132,34 @@ class ArtifactExporterTest {
     }
 
     @Test
+    void reviewEdgeCases_listMarkersLinkLabelsAndXmlInvalidCharacters() throws IOException {
+        var markdown = new Artifact(UUID.randomUUID(), "user", "conv", Artifact.DOCUMENT, "Titre\fcollé", """
+                1. # Conditions
+                2. ```
+                   code
+                   ```
+                3.
+
+                [A\\
+                B<br>C](https://example.org) saut\fde page
+                """, Instant.EPOCH, Instant.EPOCH);
+        try (var docx = new XWPFDocument(new ByteArrayInputStream(
+                exporter.export(markdown, ArtifactExporter.Format.DOCX)))) {
+            var texts = docx.getParagraphs().stream().map(XWPFParagraph::getText).toList();
+            assertEquals("1. Conditions", texts.get(0));
+            assertEquals("2. ", texts.get(1));
+            assertEquals("code", texts.get(2));
+            assertEquals("3. ", texts.get(3));
+            assertEquals("A\nB<br>C saut de page", texts.get(4));
+            assertTrue(docx.getParagraphs().getFirst().getRuns().get(1).isBold());
+        }
+        try (var pdf = Loader.loadPDF(exporter.export(markdown, ArtifactExporter.Format.PDF))) {
+            assertEquals("Titre collé", pdf.getDocumentInformation().getTitle());
+            assertTrue(new PDFTextStripper().getText(pdf).contains("saut de page"));
+        }
+    }
+
+    @Test
     void emptyTable_andDeepHeading_areExported() throws IOException {
         var markdown = new Artifact(UUID.randomUUID(), "user", "conv", Artifact.DOCUMENT, "t",
                 "###### Petit titre\n\n| A | B |\n|---|---|\n", Instant.EPOCH, Instant.EPOCH);
