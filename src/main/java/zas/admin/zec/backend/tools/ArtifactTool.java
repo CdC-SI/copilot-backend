@@ -17,18 +17,23 @@ import java.util.stream.Collectors;
 /**
  * Tools des artefacts (F4a) : {@code create_document}, {@code read_document} et {@code edit_document}. Le document est
  * affiché dans le panneau « Artefacts » et l'utilisateur peut le modifier : l'agent le relit avant de le retoucher.
- * Les refus sont rendus à l'agent sous forme de message.
+ * Les refus sont rendus à l'agent sous forme de message, balisés pour le journal des appels ({@code <error>},
+ * {@code <no_document_found>}, cf. {@link ToolCallRecorder}).
  */
 @Slf4j
 @Component
 public class ArtifactTool {
 
-    static final String CONTEXT_MISSING = "Document indisponible : contexte de conversation manquant.";
-    static final String NO_DOCUMENT = "Aucun document dans cette conversation : utilisez create_document pour en créer un.";
-    static final String UNKNOWN_DOCUMENT = "Document « %s » introuvable dans cette conversation.";
-    static final String SEVERAL_DOCUMENTS = "Plusieurs documents dans cette conversation, précisez documentId :%n%s";
-    static final String NOTHING_TO_EDIT = "Modification impossible : fournissez edits, content ou title.";
-    static final String EDITS_AND_CONTENT = "Modification impossible : fournissez edits ou content, pas les deux.";
+    static final String CONTEXT_MISSING = "<error>Document indisponible : contexte de conversation manquant.</error>";
+    static final String NO_DOCUMENT = "<no_document_found>Aucun document dans cette conversation : utilisez "
+            + "create_document pour en créer un.</no_document_found>";
+    static final String UNKNOWN_DOCUMENT =
+            "<no_document_found>Document « %s » introuvable dans cette conversation.</no_document_found>";
+    static final String SEVERAL_DOCUMENTS =
+            "<error>Plusieurs documents dans cette conversation, précisez documentId :%n%s</error>";
+    static final String NOTHING_TO_EDIT = "<error>Modification impossible : fournissez edits, content ou title.</error>";
+    static final String EDITS_AND_CONTENT =
+            "<error>Modification impossible : fournissez edits ou content, pas les deux.</error>";
 
     private final ArtifactService artifactService;
 
@@ -40,7 +45,9 @@ public class ArtifactTool {
             Crée un document (courrier, note, décision, synthèse…) au format Markdown, affiché à l'utilisateur dans \
             le panneau « Artefacts » où il peut le relire, le modifier et l'exporter. À utiliser quand l'utilisateur \
             demande de rédiger un document destiné à être retravaillé ou réutilisé, pas pour une simple réponse. \
-            Pour modifier un document existant, utiliser edit_document plutôt que d'en créer un nouveau.""")
+            Pour modifier un document existant, utiliser edit_document plutôt que d'en créer un nouveau. \
+            Le document est autonome : pas de marqueurs de citation [n] ; citer les sources par leur titre \
+            (et leur lien s'il est connu).""")
     public String createDocument(
             @ToolParam(description = "Titre court du document (ex. : « Courrier de refus de rente »).") String title,
             @ToolParam(description = "Contenu complet du document, en Markdown.") String content,
@@ -61,7 +68,7 @@ public class ArtifactTool {
                     + "son contenu dans votre réponse : présentez-le brièvement.")
                     .formatted(artifact.title(), artifact.id());
         } catch (ArtifactException e) {
-            return "Création impossible : " + e.detail();
+            return "<error>Création impossible : %s</error>".formatted(e.detail());
         }
     }
 
@@ -97,7 +104,8 @@ public class ArtifactTool {
             Modifie un document de la conversation. De préférence par remplacements ciblés (edits) : chaque texte \
             à remplacer (find) est recopié exactement du document et doit y être unique ; les remplacements sont \
             appliqués dans l'ordre, tous ou aucun. Pour une refonte complète, fournir plutôt le nouveau contenu \
-            entier (content). Relire le document avec read_document si l'utilisateur a pu le modifier.""")
+            entier (content). Relire le document avec read_document si l'utilisateur a pu le modifier. Comme \
+            pour create_document, pas de marqueurs de citation [n] : sources citées par leur titre.""")
     public String editDocument(
             @ToolParam(description = "Identifiant du document. Peut être null s'il n'y a qu'un document.",
                     required = false) String documentId,
@@ -136,7 +144,7 @@ public class ArtifactTool {
             return ("Document « %s » modifié (documentId : %s), à jour dans le panneau « Artefacts ». Ne recopiez pas "
                     + "son contenu : résumez brièvement les modifications.").formatted(artifact.title(), artifact.id());
         } catch (ArtifactException e) {
-            return "Modification impossible : " + e.detail();
+            return "<error>Modification impossible : %s</error>".formatted(e.detail());
         }
     }
 

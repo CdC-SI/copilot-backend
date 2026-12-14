@@ -6,6 +6,7 @@ import org.springframework.ai.support.ToolCallbacks;
 import zas.admin.zec.backend.actions.artifact.Artifact;
 import zas.admin.zec.backend.actions.artifact.ArtifactException;
 import zas.admin.zec.backend.actions.artifact.ArtifactService;
+import zas.admin.zec.backend.rag.ToolCallRecord;
 
 import java.time.Instant;
 import java.util.Arrays;
@@ -58,7 +59,10 @@ class ArtifactToolTest {
         assertTrue(result.contains(ID.toString()) && result.contains("Ne recopiez pas"), result);
         when(service.create("user", "conv", Artifact.DOCUMENT, " ", "x"))
                 .thenThrow(ArtifactException.invalid("Titre vide."));
-        assertEquals("Création impossible : Titre vide.", tool.createDocument(" ", "x", context()));
+        var refused = tool.createDocument(" ", "x", context());
+        assertEquals("<error>Création impossible : Titre vide.</error>", refused);
+        assertEquals(ToolCallRecord.STATUS_INVALID_ARGUMENTS, ToolCallRecorder.statusOf(refused));
+        assertEquals(ToolCallRecord.STATUS_OK, ToolCallRecorder.statusOf(result));
     }
 
     @Test
@@ -82,6 +86,7 @@ class ArtifactToolTest {
     void readDocument_picksTheOnlyDocument_orListsThem() {
         when(service.list("user", "conv")).thenReturn(List.of());
         assertEquals(ArtifactTool.NO_DOCUMENT, tool.readDocument(null, context()));
+        assertEquals(ToolCallRecord.STATUS_NO_RESULT, ToolCallRecorder.statusOf(ArtifactTool.NO_DOCUMENT));
 
         when(service.list("user", "conv")).thenReturn(List.of(document(ID, "Courrier", null)));
         when(service.get("user", "conv", ID)).thenReturn(document(ID, "Courrier", "# Texte"));
@@ -93,6 +98,7 @@ class ArtifactToolTest {
                 document(other, "Note", null)));
         var several = tool.readDocument(null, context());
         assertTrue(several.contains(ID + " — Courrier") && several.contains(other + " — Note"), several);
+        assertEquals(ToolCallRecord.STATUS_INVALID_ARGUMENTS, ToolCallRecorder.statusOf(several));
     }
 
     @Test
@@ -100,6 +106,7 @@ class ArtifactToolTest {
         assertEquals(ArtifactTool.UNKNOWN_DOCUMENT.formatted("abc"), tool.readDocument("abc", context()));
         when(service.get("user", "conv", ID)).thenThrow(ArtifactException.notFound());
         assertEquals(ArtifactTool.UNKNOWN_DOCUMENT.formatted(ID), tool.readDocument(ID.toString(), context()));
+        assertEquals(ToolCallRecord.STATUS_NO_RESULT, ToolCallRecorder.statusOf(ArtifactTool.UNKNOWN_DOCUMENT));
     }
 
     @Test
@@ -131,7 +138,7 @@ class ArtifactToolTest {
 
         when(service.edit("user", "conv", ID, edits, null))
                 .thenThrow(ArtifactException.invalid("Remplacement n°1 : texte à remplacer introuvable."));
-        assertEquals("Modification impossible : Remplacement n°1 : texte à remplacer introuvable.",
+        assertEquals("<error>Modification impossible : Remplacement n°1 : texte à remplacer introuvable.</error>",
                 tool.editDocument(ID.toString(), edits, null, null, context()));
     }
 }
