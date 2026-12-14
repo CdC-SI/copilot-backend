@@ -52,6 +52,9 @@ import zas.admin.zec.backend.actions.convert.SumexInvoiceToXmlTemplateService;
 import zas.admin.zec.backend.actions.dossier.DossierController;
 import zas.admin.zec.backend.actions.dossier.DossierService;
 import zas.admin.zec.backend.actions.task.Task;
+import zas.admin.zec.backend.actions.artifact.Artifact;
+import zas.admin.zec.backend.actions.artifact.ArtifactController;
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskController;
 import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.actions.task.TaskStatus;
@@ -140,7 +143,7 @@ class ControllerSecurityTest {
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
             SummarizeController.class, DocumentController.class, DossierController.class,
-        TaskController.class})
+        TaskController.class, ArtifactController.class})
     @EnableConfigurationProperties(ConversationStreamProperties.class)
     static class Config {
     }
@@ -176,6 +179,7 @@ class ControllerSecurityTest {
     @MockitoBean DocumentRetentionConfigService documentRetentionConfigService;
     @MockitoBean DossierService dossierService;
     @MockitoBean TaskService taskService;
+    @MockitoBean ArtifactService artifactService;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -263,6 +267,10 @@ class ControllerSecurityTest {
         when(taskService.get(anyString(), any())).thenReturn(task);
         when(taskService.cancel(anyString(), any())).thenReturn(task);
         when(taskService.retry(anyString(), any(), any())).thenReturn(task);
+        var artifact = new Artifact(UUID.randomUUID(), "uuid", "c1", Artifact.DOCUMENT, "Doc", "Texte", Instant.EPOCH,
+                Instant.EPOCH);
+        when(artifactService.get(anyString(), anyString(), any())).thenReturn(artifact);
+        when(artifactService.update(anyString(), anyString(), any(), any(), any())).thenReturn(artifact);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -493,6 +501,11 @@ class ControllerSecurityTest {
         list.add(call(HttpMethod.POST, "/api/tasks/{id}/cancel", Access.USER, taskId));
         list.add(call(HttpMethod.POST, "/api/tasks/{id}/retry", Access.USER, taskId));
         list.add(call(HttpMethod.POST, "/api/tasks/{id}/seen", Access.USER, taskId));
+        // Artefacts (F4a)
+        list.add(get("/api/conversations/{conversationId}/artifacts", Access.USER, "c1"));
+        list.add(get("/api/conversations/{conversationId}/artifacts/{id}", Access.USER, "c1", taskId));
+        list.add(json(HttpMethod.PUT, "/api/conversations/{conversationId}/artifacts/{id}", Access.USER,
+                "{\"title\":\"Doc\"}", "c1", taskId));
         // Feedbacks des réponses et des sources
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")

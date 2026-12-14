@@ -1,5 +1,6 @@
 package zas.admin.zec.backend.actions.converse;
 
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.tools.ToolApprovalService;
@@ -64,7 +65,7 @@ class ConversationServiceAttachmentTest {
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
                 new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class),
-                mock(TaskService.class));
+                mock(TaskService.class), mock(ArtifactService.class));
     }
 
     private static byte[] pdfWithPages(int pages) throws IOException {

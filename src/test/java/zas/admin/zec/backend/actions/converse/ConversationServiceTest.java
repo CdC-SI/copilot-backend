@@ -21,6 +21,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.actions.upload.validation.UploadErrorCode;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
@@ -82,6 +83,8 @@ class ConversationServiceTest {
     private ConversationDossierRepository dossierRepository;
     @Mock
     private TaskService taskService;
+    @Mock
+    private ArtifactService artifactService;
 
     private ConversationService service;
 
@@ -95,7 +98,7 @@ class ConversationServiceTest {
                         Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1)), approvalGrants),
                 new PromptRegistry(), memory, dossierRepository,
-                taskService);
+                taskService, artifactService);
     }
 
     @Test
@@ -158,6 +161,7 @@ class ConversationServiceTest {
         verify(approvalGrants).deleteAll(USER, CONVERSATION);
         verify(dossierRepository).delete(USER, CONVERSATION);
         verify(taskService).deleteByConversation(USER, CONVERSATION);
+        verify(artifactService).deleteByConversation(USER, CONVERSATION);
     }
 
     @Test

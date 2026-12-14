@@ -133,6 +133,11 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   JSON ou lève `TaskFailedException` (message affiché à l'utilisateur) ; il tourne sans requête ni jeton Blue de
   l'utilisateur. Annuler une tâche en cours n'interrompt pas le handler : son issue est ignorée (`attempt`).
   API `/api/tasks` (« Mes tâches », `?unseen=true` pour les notifications, `cancel`, `retry`, `seen`).
+- **Artefacts** (F4a, `actions/artifact`) : productions de ZIA rattachées à une conversation (`artifact`, supprimés
+  avec elle), type `document` en Markdown, une seule version courante modifiable par l'agent (outils `create_document`,
+  `read_document`, `edit_document` de `ArtifactTool`, remplacements ciblés `find`/`replace` uniques, tout ou rien) et
+  par l'utilisateur (`PUT /api/conversations/{id}/artifacts/{artifactId}`). Accès toujours filtré par propriétaire et
+  conversation ; les refus (`ArtifactException`) sont rendus à l'agent en message, au front en 400/404.
 
 ## Bonnes pratiques
 

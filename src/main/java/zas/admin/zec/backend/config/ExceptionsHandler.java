@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import zas.admin.zec.backend.actions.artifact.ArtifactException;
 import zas.admin.zec.backend.actions.converse.ConversationConflictException;
 import zas.admin.zec.backend.actions.dossier.DossierException;
 import zas.admin.zec.backend.actions.task.TaskException;
@@ -94,6 +95,12 @@ public class ExceptionsHandler {
     @ExceptionHandler(TaskException.class)
     public ResponseEntity<Map<String, Object>> handleTaskException(HttpServletRequest request, TaskException e) {
         log.debug("Tâche ({}) : {} {}", e.getStatus().value(), e.getMessage(), request.getRequestURI());
+        return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
+    }
+
+    @ExceptionHandler(ArtifactException.class)
+    public ResponseEntity<Map<String, Object>> handleArtifactException(HttpServletRequest request, ArtifactException e) {
+        log.debug("Artefact ({}) : {} {}", e.getStatus().value(), e.detail(), request.getRequestURI());
         return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
     }
 
