@@ -1,5 +1,6 @@
 package zas.admin.zec.backend.actions.converse;
 
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.tools.ToolApprovalService;
@@ -117,7 +118,7 @@ class ConversationServiceStreamTest {
                 new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 1000,
                         Duration.ofSeconds(5), Duration.ofHours(1)), registry, approvals, new PromptRegistry(), memory,
-                mock(ConversationDossierRepository.class), mock(TaskService.class));
+                mock(ConversationDossierRepository.class), mock(TaskService.class), mock(ArtifactService.class));
     }
 
     @Test

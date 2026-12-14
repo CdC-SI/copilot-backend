@@ -44,6 +44,8 @@ import zas.admin.zec.backend.rag.token.SourceToken;
 import zas.admin.zec.backend.rag.token.TextToken;
 import zas.admin.zec.backend.rag.token.Token;
 import zas.admin.zec.backend.rag.token.TurnTraceToken;
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
+import zas.admin.zec.backend.tools.ArtifactTool;
 import zas.admin.zec.backend.tools.ConversationAttachmentTool;
 import zas.admin.zec.backend.tools.TranslationTool;
 import zas.admin.zec.backend.tools.DocumentTool;
@@ -74,12 +76,13 @@ import static org.mockito.Mockito.*;
 class RAGChatServiceTest {
 
     private static final PromptRegistry PROMPTS = new PromptRegistry();
+    private static final ArtifactTool ARTIFACT_TOOL = new ArtifactTool(mock(ArtifactService.class));
 
     private final ChatModel chatModel = mock(ChatModel.class);
     private final McpToolProvider mcpToolProvider = mock(McpToolProvider.class);
     private final ConversationDossierRepository dossierRepository = mock(ConversationDossierRepository.class);
     private final RAGChatService service = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
-            mock(ConversationAttachmentTool.class), mock(TranslationTool.class), mock(WorkspaceInferenceMonitoringService.class),
+            mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, mock(WorkspaceInferenceMonitoringService.class),
             new DocumentToolProperties(10), mock(AttachmentRepository.class),
             new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
             new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
@@ -193,7 +196,7 @@ class RAGChatServiceTest {
         var ragTool = mock(RAGTool.class);
         var monitoring = mock(WorkspaceInferenceMonitoringService.class);
         var withTool = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), ragTool,
-                mock(DocumentTool.class), mock(ConversationAttachmentTool.class), mock(TranslationTool.class), monitoring,
+                mock(DocumentTool.class), mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, monitoring,
                 new DocumentToolProperties(10), mock(AttachmentRepository.class),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
@@ -275,6 +278,9 @@ class RAGChatServiceTest {
         // zia-translation non configuré : pas de tools de traduction (F7).
         assertTrue(options.getToolCallbacks().stream()
                 .noneMatch(c -> c.getToolDefinition().name().startsWith("translate_")));
+        // F4a : outils des documents toujours offerts.
+        assertTrue(options.getToolCallbacks().stream().map(c -> c.getToolDefinition().name()).toList()
+                .containsAll(List.of("create_document", "read_document", "edit_document")));
     }
 
     /** F7 : zia-translation configuré, les tools de traduction sont offerts et leurs règles suivent le prompt système. */
@@ -283,7 +289,7 @@ class RAGChatServiceTest {
         var translationTool = mock(TranslationTool.class);
         when(translationTool.available()).thenReturn(true);
         var withTranslation = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP),
-                mock(RAGTool.class), mock(DocumentTool.class), mock(ConversationAttachmentTool.class), translationTool,
+                mock(RAGTool.class), mock(DocumentTool.class), mock(ConversationAttachmentTool.class), translationTool, ARTIFACT_TOOL,
                 mock(WorkspaceInferenceMonitoringService.class), new DocumentToolProperties(10),
                 mock(AttachmentRepository.class),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,

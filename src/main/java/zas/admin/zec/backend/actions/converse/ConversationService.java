@@ -19,6 +19,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskService;
 import zas.admin.zec.backend.actions.upload.UploadService;
 import zas.admin.zec.backend.actions.upload.validation.UploadErrorCode;
@@ -75,6 +76,7 @@ public class ConversationService {
     private final ToolApprovalService toolApprovalService;
     private final ConversationDossierRepository conversationDossierRepository;
     private final TaskService taskService;
+    private final ArtifactService artifactService;
 
     public ConversationService(ConversationRepository conversationRepository,
                                ConversationTitleRepository conversationTitleRepository,
@@ -91,7 +93,8 @@ public class ConversationService {
                                PromptRegistry promptRegistry,
                                ConversationMemory conversationMemory,
                                ConversationDossierRepository conversationDossierRepository,
-                               TaskService taskService) {
+                               TaskService taskService,
+                               ArtifactService artifactService) {
 
         this.conversationRepository = conversationRepository;
         this.conversationTitleRepository = conversationTitleRepository;
@@ -109,6 +112,7 @@ public class ConversationService {
         this.toolApprovalService = toolApprovalService;
         this.conversationDossierRepository = conversationDossierRepository;
         this.taskService = taskService;
+        this.artifactService = artifactService;
     }
 
     public List<Source> getSourcesByMessageUuid(String conversationUuid, String messageUuid) {
@@ -179,6 +183,7 @@ public class ConversationService {
         toolApprovalService.revokeAll(userId, conversationId);
         conversationDossierRepository.delete(userId, conversationId);
         taskService.deleteByConversation(userId, conversationId);
+        artifactService.deleteByConversation(userId, conversationId);
     }
 
     public void renameConversation(String userId, String conversationId, String newTitle) {
