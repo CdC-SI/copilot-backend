@@ -189,7 +189,7 @@ public class EmbeddingJobProcessor {
                     }
                     persist(job, embeddingServiceClient.result(job.jobId(), job.userUuid()));
                 }
-                case FAILED, CANCELLED -> fail(job, UploadErrorCode.EMBEDDING_FAILED, "job " + response.status() + " : " + response.error()
+                case FAILED, CANCELLED -> fail(job, UploadErrorCode.ofJobFailure(response.errorCode(), UploadErrorCode.EMBEDDING_FAILED), "job " + response.status() + " : " + response.error()
                         + (response.errorCode() != null ? " (" + response.errorCode() + ")" : ""));
             }
         } catch (EmbeddingServiceException e) {
