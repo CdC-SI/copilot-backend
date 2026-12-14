@@ -192,7 +192,7 @@ public class AttachmentJobProcessor {
                     }
                     persist(job, pipelineClient.result(job.jobId(), job.userId()));
                 }
-                case FAILED, CANCELLED -> fail(job, UploadErrorCode.OCR_FAILED, "job " + response.status() + " : "
+                case FAILED, CANCELLED -> fail(job, UploadErrorCode.ofJobFailure(response.errorCode(), UploadErrorCode.OCR_FAILED), "job " + response.status() + " : "
                         + response.error() + (response.errorCode() != null ? " (" + response.errorCode() + ")" : ""));
             }
         } catch (EmbeddingServiceException e) {

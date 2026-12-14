@@ -8,8 +8,8 @@ import org.springframework.http.HttpStatus;
  * Le client les traduit dans la langue de l'utilisateur.
  * <p>
  * Les codes {@code FILE_TOO_LARGE}, {@code FILE_TYPE_UNSUPPORTED} et {@code FILE_CONTENT_INVALID} sont aussi
- * produits par {@link MultipartFileValidator}. Les codes {@code EMBEDDING_*} et {@code OCR_*} ne sont jamais
- * renvoyés de manière synchrone : ils sont persistés avec le statut {@code FAILED} du traitement asynchrone.
+ * produits par {@link MultipartFileValidator}. Les codes {@code EMBEDDING_*}, {@code OCR_*} et {@code CONTENT_REJECTED}
+ * ne sont jamais renvoyés de manière synchrone : ils sont persistés avec le statut {@code FAILED} du traitement asynchrone.
  */
 @Getter
 public enum UploadErrorCode {
@@ -32,11 +32,24 @@ public enum UploadErrorCode {
     /** Échec du job d'embedding côté service ou nombre maximal de tentatives atteint. */
     EMBEDDING_FAILED(HttpStatus.INTERNAL_SERVER_ERROR),
     /** Échec de l'OCR (erreur du modèle de vision, etc.). */
-    OCR_FAILED(HttpStatus.INTERNAL_SERVER_ERROR);
+    OCR_FAILED(HttpStatus.INTERNAL_SERVER_ERROR),
+    /** Le contenu a été refusé par le filtre de modération du pipeline (un nouvel essai peut aboutir). */
+    CONTENT_REJECTED(HttpStatus.INTERNAL_SERVER_ERROR);
+
+    /** Code d'erreur du pipeline pour un refus de la modération. */
+    static final String PIPELINE_MODERATION_REJECTED = "moderation_rejected";
 
     private final HttpStatus httpStatus;
 
     UploadErrorCode(HttpStatus httpStatus) {
         this.httpStatus = httpStatus;
+    }
+
+    /**
+     * Code renvoyé au client pour un job en échec côté pipeline : {@link #CONTENT_REJECTED} si la modération l'a
+     * refusé, {@code fallback} sinon.
+     */
+    public static UploadErrorCode ofJobFailure(String pipelineErrorCode, UploadErrorCode fallback) {
+        return PIPELINE_MODERATION_REJECTED.equals(pipelineErrorCode) ? CONTENT_REJECTED : fallback;
     }
 }
