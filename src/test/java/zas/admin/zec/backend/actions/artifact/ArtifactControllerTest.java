@@ -14,10 +14,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -39,7 +43,7 @@ class ArtifactControllerTest {
     @BeforeEach
     void setUp() {
         when(userService.getUuid("jdoe")).thenReturn("user-a");
-        mvc = MockMvcBuilders.standaloneSetup(new ArtifactController(userService, service))
+        mvc = MockMvcBuilders.standaloneSetup(new ArtifactController(userService, service, new ArtifactExporter()))
                 .setControllerAdvice(new ExceptionsHandler())
                 .build();
     }
@@ -88,5 +92,32 @@ class ArtifactControllerTest {
                         .content("{\"title\":\" \"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
+    }
+    @Test
+    void export_returnsTheFileNamedAfterTheTitle_or400() throws Exception {
+        var exported = new Artifact(ID, "user-a", "conv-1", Artifact.DOCUMENT, "Décision: rente/AI", "# Texte",
+                document.createdAt(), document.updatedAt());
+        when(service.get("user-a", "conv-1", ID)).thenReturn(exported);
+
+        mvc.perform(get(PATH + "/{id}/export", ID).param("format", "pdf").principal(principal))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/pdf"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Content-Disposition", containsString("D%C3%A9cision_%20rente_AI.pdf")))
+                .andExpect(content().string(startsWith("%PDF")));
+        mvc.perform(get(PATH + "/{id}/export", ID).param("format", "docx").principal(principal))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", ArtifactExporter.Format.DOCX.mediaType()));
+        mvc.perform(get(PATH + "/{id}/export", ID).param("format", "odt").principal(principal)
+                        .accept(MediaType.APPLICATION_PDF))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
+    }
+
+    @Test
+    void filename_isSanitizedAndBounded() {
+        assertEquals("a_b_c", ArtifactController.filename("a/b:c"));
+        assertEquals("document", ArtifactController.filename("   "));
+        assertEquals(100, ArtifactController.filename("x".repeat(150)).length());
     }
 }

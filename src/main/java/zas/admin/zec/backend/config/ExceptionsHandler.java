@@ -101,7 +101,9 @@ public class ExceptionsHandler {
     @ExceptionHandler(ArtifactException.class)
     public ResponseEntity<Map<String, Object>> handleArtifactException(HttpServletRequest request, ArtifactException e) {
         log.debug("Artefact ({}) : {} {}", e.getStatus().value(), e.detail(), request.getRequestURI());
-        return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
+        // Content-Type explicite : la requête d'export accepte le fichier (DOCX, PDF), pas le JSON de l'erreur.
+        return ResponseEntity.status(e.getStatus()).contentType(MediaType.APPLICATION_JSON)
+                .body(body(e.getStatus(), e.getMessage(), request, null));
     }
 
     private static String joinMessages(Collection<? extends MessageSourceResolvable> errors) {
