@@ -54,6 +54,7 @@ import zas.admin.zec.backend.actions.dossier.DossierService;
 import zas.admin.zec.backend.actions.task.Task;
 import zas.admin.zec.backend.actions.artifact.Artifact;
 import zas.admin.zec.backend.actions.artifact.ArtifactController;
+import zas.admin.zec.backend.actions.artifact.ArtifactExporter;
 import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskController;
 import zas.admin.zec.backend.actions.task.TaskService;
@@ -180,6 +181,7 @@ class ControllerSecurityTest {
     @MockitoBean DossierService dossierService;
     @MockitoBean TaskService taskService;
     @MockitoBean ArtifactService artifactService;
+    @MockitoBean ArtifactExporter artifactExporter;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -271,6 +273,7 @@ class ControllerSecurityTest {
                 Instant.EPOCH);
         when(artifactService.get(anyString(), anyString(), any())).thenReturn(artifact);
         when(artifactService.update(anyString(), anyString(), any(), any(), any())).thenReturn(artifact);
+        when(artifactExporter.export(any(), any())).thenReturn(new byte[]{1});
     }
 
     @ParameterizedTest(name = "{0}")
@@ -506,6 +509,9 @@ class ControllerSecurityTest {
         list.add(get("/api/conversations/{conversationId}/artifacts/{id}", Access.USER, "c1", taskId));
         list.add(json(HttpMethod.PUT, "/api/conversations/{conversationId}/artifacts/{id}", Access.USER,
                 "{\"title\":\"Doc\"}", "c1", taskId));
+        list.add(new Endpoint(key(HttpMethod.GET, "/api/conversations/{conversationId}/artifacts/{id}/export"), Access.USER,
+                () -> request(HttpMethod.GET, "/api/conversations/{conversationId}/artifacts/{id}/export", "c1", taskId)
+                        .param("format", "pdf")));
         // Feedbacks des réponses et des sources
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")

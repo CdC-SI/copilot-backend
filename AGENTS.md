@@ -137,7 +137,9 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   avec elle), type `document` en Markdown, une seule version courante modifiable par l'agent (outils `create_document`,
   `read_document`, `edit_document` de `ArtifactTool`, remplacements ciblés `find`/`replace` uniques, tout ou rien) et
   par l'utilisateur (`PUT /api/conversations/{id}/artifacts/{artifactId}`). Accès toujours filtré par propriétaire et
-  conversation ; les refus (`ArtifactException`) sont rendus à l'agent en message, au front en 400/404.
+  conversation ; les refus (`ArtifactException`) sont rendus à l'agent en message, au front en 400/404. Export
+  (F4a2, `ArtifactExporter`) : `GET …/artifacts/{artifactId}/export?format=docx|pdf`, Markdown CommonMark et tableaux
+  GFM vers DOCX (POI XWPF) ou PDF (openhtmltopdf) ; HTML brut échappé, aucune ressource externe chargée.
 
 ## Bonnes pratiques
 

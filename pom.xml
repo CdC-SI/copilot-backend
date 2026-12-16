@@ -29,6 +29,9 @@
         <jweb-zia-starter.version>2.5.0</jweb-zia-starter.version>
         <resilience4j.version>2.2.0</resilience4j.version>
         <mcp-sdk.version>2.2.0</mcp-sdk.version>
+        <commonmark.version>0.33.0</commonmark.version>
+        <poi.version>5.5.1</poi.version>
+        <openhtmltopdf.version>1.2.6</openhtmltopdf.version>
         <jacoco.version>0.8.15</jacoco.version>
         <!-- Seuils de couverture (cliquet, voir jacoco-maven-plugin). -->
         <jacoco.minimum.line>0.95</jacoco.minimum.line>
@@ -162,7 +165,27 @@
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-pdf-document-reader</artifactId>
         </dependency>
-        <!-- V1a : client MCP (Streamable HTTP) vers zia-mcp, même SDK que le serveur ; JSON via Jackson 3 -->
+        <!-- F4a2 : export des documents (Markdown -> DOCX avec POI, -> PDF avec openhtmltopdf, fork PDFBox 3) -->
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark</artifactId>
+            <version>${commonmark.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark-ext-gfm-tables</artifactId>
+            <version>${commonmark.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.openhtmltopdf</groupId>
+            <artifactId>openhtmltopdf-pdfbox</artifactId>
+            <version>${openhtmltopdf.version}</version>
+        </dependency>        <!-- V1a : client MCP (Streamable HTTP) vers zia-mcp, même SDK que le serveur ; JSON via Jackson 3 -->
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>
             <artifactId>mcp-core</artifactId>
