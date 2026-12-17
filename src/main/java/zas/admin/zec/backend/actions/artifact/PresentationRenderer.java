@@ -3,10 +3,10 @@ package zas.admin.zec.backend.actions.artifact;
 import org.apache.poi.sl.usermodel.Placeholder;
 import org.apache.poi.xslf.usermodel.SlideLayout;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
-import org.apache.poi.xslf.usermodel.XSLFShape;
 import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xslf.usermodel.XSLFSlideLayout;
 import org.apache.poi.xslf.usermodel.XSLFTextShape;
+import org.openxmlformats.schemas.drawingml.x2006.main.CTNonVisualDrawingProps;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
@@ -56,7 +56,8 @@ public class PresentationRenderer {
     }
 
     public byte[] pptx(Artifact artifact) {
-        try (var ppt = build(artifact)) {
+        var presentation = Presentation.parse(artifact.content());
+        try (var ppt = build(artifact, presentation, 0)) {
             return write(ppt);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -69,12 +70,13 @@ public class PresentationRenderer {
      * @throws ArtifactException diapositive inexistante
      */
     public byte[] png(Artifact artifact, int number) {
-        try (var ppt = build(artifact)) {
+        var presentation = Presentation.parse(artifact.content());
+        int count = presentation.slides().size();
+        if (number < 1 || number > count) {
+            throw ArtifactException.invalid("Diapositive n°%d inexistante (1 à %d).".formatted(number, count));
+        }
+        try (var ppt = build(artifact, presentation, number)) {
             var slides = ppt.getSlides();
-            if (number < 1 || number > slides.size()) {
-                throw ArtifactException.invalid("Diapositive n°%d inexistante (1 à %d).".formatted(number,
-                        slides.size()));
-            }
             var size = ppt.getPageSize();
             double scale = PREVIEW_WIDTH / size.getWidth();
             var image = new BufferedImage(PREVIEW_WIDTH, (int) Math.round(size.getHeight() * scale),
@@ -103,27 +105,20 @@ public class PresentationRenderer {
     }
 
     /**
-     * Présentation remplie. Le pied de page et le numéro sont copiés de la mise en page ({@code createSlide} ne le fait
-     * pas) ; POI ne voit ces copies qu'après relecture, d'où l'écriture intermédiaire avant d'y mettre le pied de page.
+     * Présentation remplie. Avec {@code only} (à partir de 1), seule cette diapositive est remplie, précédée de
+     * diapositives vides qui lui conservent son numéro (aperçu).
      */
-    private XMLSlideShow build(Artifact artifact) throws IOException {
-        var presentation = Presentation.parse(artifact.content());
+    private XMLSlideShow build(Artifact artifact, Presentation presentation, int only) throws IOException {
         var date = DATE.format(artifact.updatedAt().atZone(ZONE));
-        byte[] filled;
-        try (var ppt = new XMLSlideShow(new ByteArrayInputStream(template))) {
-            var master = ppt.getSlideMasters().getFirst();
-            for (var slide : presentation.slides()) {
-                fill(ppt, master.getLayout(layout(slide)), slide, date);
-            }
-            filled = write(ppt);
-        }
-        var ppt = new XMLSlideShow(new ByteArrayInputStream(filled));
         var footer = safe(artifact.title()) + " / " + date;
-        for (var slide : ppt.getSlides()) {
-            for (var placeholder : slide.getPlaceholders()) {
-                if (placeholder.getPlaceholder() == Placeholder.FOOTER) {
-                    placeholder.setText(footer);
-                }
+        var ppt = new XMLSlideShow(new ByteArrayInputStream(template));
+        var master = ppt.getSlideMasters().getFirst();
+        var slides = presentation.slides();
+        for (int i = 0; i < (only > 0 ? only : slides.size()); i++) {
+            if (only > 0 && i < only - 1) {
+                ppt.createSlide();
+            } else {
+                fill(ppt, master.getLayout(layout(slides.get(i))), slides.get(i), date, footer);
             }
         }
         return ppt;
@@ -137,8 +132,15 @@ public class PresentationRenderer {
         };
     }
 
-    private static void fill(XMLSlideShow ppt, XSLFSlideLayout layout, Presentation.Slide plan, String date) {
+    private static void fill(XMLSlideShow ppt, XSLFSlideLayout layout, Presentation.Slide plan, String date,
+                             String footer) {
         var slide = ppt.createSlide(layout);
+        copyFooter(slide, layout);
+        for (var placeholder : slide.getPlaceholders()) {
+            if (placeholder.getPlaceholder() == Placeholder.FOOTER) {
+                placeholder.setText(footer);
+            }
+        }
         slide.getPlaceholder(0).setText(safe(plan.title()));
         if (Presentation.TITLE.equals(plan.layout())) {
             slide.getPlaceholder(1).setText(safe(plan.subtitle().isEmpty() ? date : plan.subtitle()));
@@ -148,7 +150,6 @@ public class PresentationRenderer {
                 bullets(slide.getPlaceholder(2), plan.secondColumn());
             }
         }
-        copyFooter(slide, layout);
         if (!plan.notes().isEmpty()) {
             for (var placeholder : ppt.getNotesSlide(slide).getPlaceholders()) {
                 if (placeholder.getPlaceholder() == Placeholder.BODY) {
@@ -167,8 +168,16 @@ public class PresentationRenderer {
         }
     }
 
+    /**
+     * Copie le pied de page et le numéro de la mise en page ({@code createSlide} ne le fait pas), avec des ids de forme
+     * uniques. Lu depuis le XML : POI met en cache la liste des formes au premier accès et ne verrait pas les copies.
+     */
     private static void copyFooter(XSLFSlide slide, XSLFSlideLayout layout) {
-        int id = slide.getShapes().stream().mapToInt(XSLFShape::getShapeId).max().orElse(1);
+        int id = 1;
+        for (var props : slide.getXmlObject().selectPath(
+                "declare namespace p='http://schemas.openxmlformats.org/presentationml/2006/main' .//p:cNvPr")) {
+            id = Math.max(id, (int) ((CTNonVisualDrawingProps) props).getId());
+        }
         for (var placeholder : layout.getPlaceholders()) {
             var type = placeholder.getPlaceholder();
             if (type == Placeholder.FOOTER || type == Placeholder.SLIDE_NUMBER) {

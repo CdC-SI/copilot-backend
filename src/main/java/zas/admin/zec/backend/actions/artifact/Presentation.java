@@ -127,7 +127,7 @@ public record Presentation(List<Slide> slides) {
         }
         var normalized = new ArrayList<String>();
         for (var bullet : bullets) {
-            var matcher = BULLET.matcher(bullet == null ? "" : bullet.replaceAll("[\\t\\r\\n]", " "));
+            var matcher = BULLET.matcher(bullet == null ? "" : bullet.replaceAll("\\t|\\R", " "));
             matcher.matches();
             var text = text(matcher.group(2), number, "puce");
             if (!text.isEmpty()) {
