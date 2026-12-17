@@ -55,6 +55,7 @@ import zas.admin.zec.backend.actions.task.Task;
 import zas.admin.zec.backend.actions.artifact.Artifact;
 import zas.admin.zec.backend.actions.artifact.ArtifactController;
 import zas.admin.zec.backend.actions.artifact.ArtifactExporter;
+import zas.admin.zec.backend.actions.artifact.PresentationRenderer;
 import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.task.TaskController;
 import zas.admin.zec.backend.actions.task.TaskService;
@@ -109,7 +110,9 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -134,6 +137,7 @@ class ControllerSecurityTest {
 
     private static final KeyPair BLUE_KEYS = rsaKeyPair();
     private static final byte[] PDF = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+    private static final String PRESENTATION_ID = "00000000-0000-0000-0000-000000000002";
 
     @Configuration
     @EnableWebMvc
@@ -182,6 +186,7 @@ class ControllerSecurityTest {
     @MockitoBean TaskService taskService;
     @MockitoBean ArtifactService artifactService;
     @MockitoBean ArtifactExporter artifactExporter;
+    @MockitoBean PresentationRenderer presentationRenderer;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -274,6 +279,10 @@ class ControllerSecurityTest {
         when(artifactService.get(anyString(), anyString(), any())).thenReturn(artifact);
         when(artifactService.update(anyString(), anyString(), any(), any(), any())).thenReturn(artifact);
         when(artifactExporter.export(any(), any())).thenReturn(new byte[]{1});
+        var presentation = new Artifact(UUID.fromString(PRESENTATION_ID), "uuid", "c1", Artifact.PRESENTATION, "Deck",
+                "{}", Instant.EPOCH, Instant.EPOCH);
+        when(artifactService.get(anyString(), anyString(), eq(UUID.fromString(PRESENTATION_ID)))).thenReturn(presentation);
+        when(presentationRenderer.png(any(), anyInt())).thenReturn(new byte[]{1});
     }
 
     @ParameterizedTest(name = "{0}")
@@ -512,6 +521,7 @@ class ControllerSecurityTest {
         list.add(new Endpoint(key(HttpMethod.GET, "/api/conversations/{conversationId}/artifacts/{id}/export"), Access.USER,
                 () -> request(HttpMethod.GET, "/api/conversations/{conversationId}/artifacts/{id}/export", "c1", taskId)
                         .param("format", "pdf")));
+        list.add(get("/api/conversations/{conversationId}/artifacts/{id}/slides/{number}", Access.USER, "c1", PRESENTATION_ID, 1));
         // Feedbacks des réponses et des sources
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")

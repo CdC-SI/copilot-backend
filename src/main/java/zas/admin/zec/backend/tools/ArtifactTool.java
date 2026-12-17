@@ -11,8 +11,6 @@ import zas.admin.zec.backend.actions.artifact.ArtifactService;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Tools des artefacts (F4a) : {@code create_document}, {@code read_document} et {@code edit_document}. Le document est
@@ -34,6 +32,8 @@ public class ArtifactTool {
     static final String NOTHING_TO_EDIT = "<error>Modification impossible : fournissez edits, content ou title.</error>";
     static final String EDITS_AND_CONTENT =
             "<error>Modification impossible : fournissez edits ou content, pas les deux.</error>";
+    private static final ArtifactScope.Messages MESSAGES =
+            new ArtifactScope.Messages(NO_DOCUMENT, UNKNOWN_DOCUMENT, SEVERAL_DOCUMENTS);
 
     private final ArtifactService artifactService;
 
@@ -56,7 +56,7 @@ public class ArtifactTool {
         if (!ToolCallBudget.tryAcquire(context, "create_document")) {
             return ToolCallBudget.EXHAUSTED_MESSAGE;
         }
-        var scope = Scope.of(context);
+        var scope = ArtifactScope.of(context);
         if (scope == null) {
             return CONTEXT_MISSING;
         }
@@ -83,11 +83,11 @@ public class ArtifactTool {
         if (!ToolCallBudget.tryAcquire(context, "read_document")) {
             return ToolCallBudget.EXHAUSTED_MESSAGE;
         }
-        var scope = Scope.of(context);
+        var scope = ArtifactScope.of(context);
         if (scope == null) {
             return CONTEXT_MISSING;
         }
-        var selection = select(scope, documentId);
+        var selection = scope.select(artifactService, Artifact.DOCUMENT, documentId, MESSAGES);
         if (selection.id() == null) {
             return selection.message();
         }
@@ -119,7 +119,7 @@ public class ArtifactTool {
         if (!ToolCallBudget.tryAcquire(context, "edit_document")) {
             return ToolCallBudget.EXHAUSTED_MESSAGE;
         }
-        var scope = Scope.of(context);
+        var scope = ArtifactScope.of(context);
         if (scope == null) {
             return CONTEXT_MISSING;
         }
@@ -131,7 +131,7 @@ public class ArtifactTool {
         if (!hasEdits && !hasContent && (title == null || title.isBlank())) {
             return NOTHING_TO_EDIT;
         }
-        var selection = select(scope, documentId);
+        var selection = scope.select(artifactService, Artifact.DOCUMENT, documentId, MESSAGES);
         if (selection.id() == null) {
             return selection.message();
         }
@@ -148,43 +148,7 @@ public class ArtifactTool {
         }
     }
 
-    /** Document visé : celui indiqué, ou le seul de la conversation ; sinon un message pour l'agent. */
-    private Selection select(Scope scope, String documentId) {
-        if (documentId != null && !documentId.isBlank()) {
-            try {
-                return new Selection(UUID.fromString(documentId.strip()), null);
-            } catch (IllegalArgumentException e) {
-                return new Selection(null, UNKNOWN_DOCUMENT.formatted(documentId));
-            }
-        }
-        var artifacts = artifactService.list(scope.userId(), scope.conversationId());
-        if (artifacts.isEmpty()) {
-            return new Selection(null, NO_DOCUMENT);
-        }
-        if (artifacts.size() == 1) {
-            return new Selection(artifacts.getFirst().id(), null);
-        }
-        return new Selection(null, SEVERAL_DOCUMENTS.formatted(artifacts.stream()
-                .map(artifact -> "- %s — %s".formatted(artifact.id(), artifact.title()))
-                .collect(Collectors.joining("\n"))));
-    }
-
-    private record Selection(UUID id, String message) {}
-
-    private record Scope(String userId, String conversationId) {
-
-        static Scope of(Map<String, Object> context) {
-            var userId = asString(context.get(ToolContextKeys.CTX_USER_ID));
-            var conversationId = asString(context.get(ToolContextKeys.CTX_CONVERSATION_ID));
-            return userId.isBlank() || conversationId.isBlank() ? null : new Scope(userId, conversationId);
-        }
-    }
-
     private static Map<String, Object> contextMap(ToolContext toolContext) {
         return toolContext != null ? toolContext.getContext() : Map.of();
-    }
-
-    private static String asString(Object value) {
-        return value instanceof String s ? s.strip() : "";
     }
 }

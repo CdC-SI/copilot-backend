@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.WebRequest;
 import zas.admin.zec.backend.actions.authorize.UserService;
 import zas.admin.zec.backend.config.security.RequireUser;
 
@@ -30,8 +31,11 @@ import java.util.UUID;
  *   <li>{@code GET /{id}} : détail avec le contenu Markdown ;</li>
  *   <li>{@code PUT /{id}} {@code {"title": "…", "content": "…"}} (champs facultatifs) : édition par l'utilisateur,
  *       400 ({@code ARTIFACT_INVALID}) si un champ fourni est vide ou trop long ;</li>
- *   <li>{@code GET /{id}/export?format=docx|pdf} : fichier à télécharger (F4a2), nommé d'après le titre ; 400 si le format
- *       est inconnu.</li>
+ *   <li>{@code GET /{id}/export?format=docx|pdf|pptx} : fichier à télécharger, nommé d'après le titre : DOCX ou PDF pour
+ *       un document (F4a2), PPTX pour une présentation (F24a) ; 400 si le format ne convient pas au type ;</li>
+ *   <li>{@code GET /{id}/slides/{number}} : aperçu PNG d'une diapositive d'une présentation (F24a), avec un ETag
+ *       (304 tant que la présentation n'a pas changé) ; 400 si l'artefact n'est pas une présentation ou si la
+ *       diapositive n'existe pas.</li>
  * </ul>
  * Un artefact inconnu, d'une autre conversation ou d'un autre utilisateur donne 404. Les artefacts sont créés par les
  * outils de l'agent.
@@ -41,14 +45,21 @@ import java.util.UUID;
 @RequestMapping("/api/conversations/{conversationId}/artifacts")
 public class ArtifactController {
 
+    private static final String PPTX = "pptx";
+    private static final String PPTX_MEDIA_TYPE =
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
     private final UserService userService;
     private final ArtifactService artifactService;
     private final ArtifactExporter exporter;
+    private final PresentationRenderer renderer;
 
-    public ArtifactController(UserService userService, ArtifactService artifactService, ArtifactExporter exporter) {
+    public ArtifactController(UserService userService, ArtifactService artifactService, ArtifactExporter exporter,
+                              PresentationRenderer renderer) {
         this.userService = userService;
         this.artifactService = artifactService;
         this.exporter = exporter;
+        this.renderer = renderer;
     }
 
     /** Artefact vu par l'utilisateur ; {@code content} omis dans la liste. */
@@ -90,15 +101,48 @@ public class ArtifactController {
     @GetMapping("/{id}/export")
     public ResponseEntity<byte[]> export(@PathVariable String conversationId, @PathVariable UUID id,
                                          @RequestParam String format, Authentication authentication) {
-        var exportFormat = ArtifactExporter.Format.of(format);
         var artifact = artifactService.get(userId(authentication), conversationId, id);
-        var filename = filename(artifact.title()) + "." + exportFormat.extension();
+        String extension;
+        String mediaType;
+        byte[] body;
+        if (Artifact.PRESENTATION.equals(artifact.type())) {
+            if (!PPTX.equalsIgnoreCase(format.strip())) {
+                throw ArtifactException.invalid("Format d'export inconnu pour une présentation : pptx.");
+            }
+            extension = PPTX;
+            mediaType = PPTX_MEDIA_TYPE;
+            body = renderer.pptx(artifact);
+        } else {
+            var exportFormat = ArtifactExporter.Format.of(format);
+            extension = exportFormat.extension();
+            mediaType = exportFormat.mediaType();
+            body = exporter.export(artifact, exportFormat);
+        }
+        var filename = filename(artifact.title()) + "." + extension;
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(exportFormat.mediaType()))
+                .contentType(MediaType.parseMediaType(mediaType))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build().toString())
                 .cacheControl(CacheControl.noStore())
-                .body(exporter.export(artifact, exportFormat));
+                .body(body);
+    }
+
+    @GetMapping("/{id}/slides/{number}")
+    public ResponseEntity<byte[]> slide(@PathVariable String conversationId, @PathVariable UUID id,
+                                        @PathVariable int number, Authentication authentication, WebRequest request) {
+        var artifact = artifactService.get(userId(authentication), conversationId, id);
+        if (!Artifact.PRESENTATION.equals(artifact.type())) {
+            throw ArtifactException.invalid("Cet artefact n'est pas une présentation.");
+        }
+        var etag = "\"%d-%d\"".formatted(artifact.updatedAt().toEpochMilli(), number);
+        if (request.checkNotModified(etag)) {
+            return null;
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .eTag(etag)
+                .cacheControl(CacheControl.noCache().cachePrivate())
+                .body(renderer.png(artifact, number));
     }
 
     /** Nom de fichier tiré du titre : caractères interdits sous Windows remplacés, 100 caractères au plus. */

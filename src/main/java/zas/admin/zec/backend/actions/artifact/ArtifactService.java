@@ -5,7 +5,9 @@ import org.springframework.transaction.annotation.Transactional;
 import zas.admin.zec.backend.persistence.repository.ArtifactRepository;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -39,8 +41,8 @@ public class ArtifactService {
 
     public Artifact create(String userId, String conversationId, String type, String title, String content) {
         var now = Instant.now();
-        var artifact = new Artifact(UUID.randomUUID(), userId, conversationId, type, title(title), content(content),
-                now, now);
+        var artifact = new Artifact(UUID.randomUUID(), userId, conversationId, type, title(title),
+                content(type, content), now, now);
         repository.insert(artifact);
         return artifact;
     }
@@ -49,7 +51,31 @@ public class ArtifactService {
     @Transactional
     public Artifact update(String userId, String conversationId, UUID id, String title, String content) {
         var current = repository.find(userId, conversationId, id, true).orElseThrow(ArtifactException::notFound);
-        return save(current, title, content == null ? current.content() : content(content));
+        return save(current, title, content == null ? current.content() : content(current.type(), content));
+    }
+
+    /**
+     * Remplace des diapositives d'une présentation, désignées par leur numéro (à partir de 1) ; le titre est remplacé
+     * s'il est fourni.
+     *
+     * @throws ArtifactException pas une présentation, numéro inexistant ou diapositive invalide
+     */
+    @Transactional
+    public Artifact replaceSlides(String userId, String conversationId, UUID id, Map<Integer, Presentation.Slide> slides,
+                                  String title) {
+        var current = repository.find(userId, conversationId, id, true).orElseThrow(ArtifactException::notFound);
+        if (!Artifact.PRESENTATION.equals(current.type())) {
+            throw ArtifactException.invalid("Cet artefact n'est pas une présentation.");
+        }
+        var updated = new ArrayList<>(Presentation.parse(current.content()).slides());
+        slides.forEach((number, slide) -> {
+            if (number == null || number < 1 || number > updated.size()) {
+                throw ArtifactException.invalid("Diapositive n°%s inexistante (1 à %d).".formatted(number,
+                        updated.size()));
+            }
+            updated.set(number - 1, slide);
+        });
+        return save(current, title, content(current.type(), new Presentation(updated).toJson()));
     }
 
     /**
@@ -60,11 +86,14 @@ public class ArtifactService {
     @Transactional
     public Artifact edit(String userId, String conversationId, UUID id, List<Edit> edits, String title) {
         var current = repository.find(userId, conversationId, id, true).orElseThrow(ArtifactException::notFound);
+        if (!Artifact.DOCUMENT.equals(current.type())) {
+            throw ArtifactException.invalid("Les remplacements ciblés ne s'appliquent qu'aux documents.");
+        }
         var content = current.content();
         for (int i = 0; i < edits.size(); i++) {
             content = apply(content, edits.get(i), i + 1);
         }
-        return save(current, title, content(content));
+        return save(current, title, content(current.type(), content));
     }
 
     public void deleteByConversation(String userId, String conversationId) {
@@ -107,9 +136,13 @@ public class ArtifactService {
         return stripped;
     }
 
-    private static String content(String content) {
+    /** Contenu validé ; celui d'une présentation est le plan JSON normalisé. */
+    private static String content(String type, String content) {
         if (content == null || content.isBlank()) {
             throw ArtifactException.invalid("Contenu vide.");
+        }
+        if (Artifact.PRESENTATION.equals(type)) {
+            content = Presentation.parse(content).toJson();
         }
         if (content.length() > MAX_CONTENT_LENGTH) {
             throw ArtifactException.invalid(

@@ -7,6 +7,7 @@ import zas.admin.zec.backend.persistence.repository.ArtifactRepository;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -123,6 +124,62 @@ class ArtifactServiceTest {
         assertEquals(HttpStatus.NOT_FOUND, notFound.getStatus());
         assertThrows(ArtifactException.class, () -> service.update("user", "conv", ID, "t", "c"));
         assertThrows(ArtifactException.class, () -> service.edit("user", "conv", ID, List.of(), "t"));
+    }
+
+    private static final String PLAN = "{\"slides\":[{\"layout\":\"title\",\"title\":\"Rente AI\"},"
+            + "{\"title\":\"Points\",\"bullets\":[\"Un\"]}]}";
+
+    private void storedPresentation() {
+        when(repository.find("user", "conv", ID, true)).thenReturn(Optional.of(
+                new Artifact(ID, "user", "conv", Artifact.PRESENTATION, "Rente AI", PLAN, CREATED, CREATED)));
+    }
+
+    @Test
+    void presentation_isStoredAsTheNormalizedPlan() {
+        var artifact = service.create("user", "conv", Artifact.PRESENTATION, "Rente AI",
+                "{\"slides\":[{\"title\":\" Points \",\"bullets\":[\"- Un\",\"   • Deux\",\" \"]}]}");
+
+        assertEquals("{\"slides\":[{\"layout\":\"content\",\"title\":\"Points\",\"bullets\":[\"Un\",\"  Deux\"]}]}",
+                artifact.content());
+        assertThrows(ArtifactException.class,
+                () -> service.create("user", "conv", Artifact.PRESENTATION, "t", "# Markdown"));
+        storedPresentation();
+        assertThrows(ArtifactException.class, () -> service.update("user", "conv", ID, null, "{\"slides\":[]}"));
+        verify(repository, never()).update(any());
+    }
+
+    @Test
+    void replaceSlides_replacesByNumber() {
+        storedPresentation();
+
+        var updated = service.replaceSlides("user", "conv", ID,
+                Map.of(2, new Presentation.Slide(null, "Autres points", null, List.of("Deux"), null, null)), "Rente");
+
+        var slides = Presentation.parse(updated.content()).slides();
+        assertEquals(List.of("Rente AI", "Autres points"), slides.stream().map(Presentation.Slide::title).toList());
+        assertEquals("Rente", updated.title());
+        assertEquals(updated, saved());
+    }
+
+    @Test
+    void replaceSlides_refusesAnUnknownNumberOrADocument() {
+        storedPresentation();
+        var slide = new Presentation.Slide(null, "T", null, null, null, null);
+
+        var unknown = assertThrows(ArtifactException.class,
+                () -> service.replaceSlides("user", "conv", ID, Map.of(3, slide), null));
+        assertEquals("Diapositive n°3 inexistante (1 à 2).", unknown.detail());
+        stored("Texte");
+        assertThrows(ArtifactException.class, () -> service.replaceSlides("user", "conv", ID, Map.of(1, slide), null));
+        verify(repository, never()).update(any());
+    }
+
+    @Test
+    void edit_refusesAPresentation() {
+        storedPresentation();
+
+        var refused = assertThrows(ArtifactException.class, () -> service.edit("user", "conv", ID, List.of(), "t"));
+        assertEquals("Les remplacements ciblés ne s'appliquent qu'aux documents.", refused.detail());
     }
 
     @Test

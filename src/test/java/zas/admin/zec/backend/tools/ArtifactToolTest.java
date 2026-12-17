@@ -88,7 +88,12 @@ class ArtifactToolTest {
         assertEquals(ArtifactTool.NO_DOCUMENT, tool.readDocument(null, context()));
         assertEquals(ToolCallRecord.STATUS_NO_RESULT, ToolCallRecorder.statusOf(ArtifactTool.NO_DOCUMENT));
 
-        when(service.list("user", "conv")).thenReturn(List.of(document(ID, "Courrier", null)));
+        var presentation = new Artifact(UUID.randomUUID(), "user", "conv", Artifact.PRESENTATION, "Diapos", null,
+                NOW, NOW);
+        when(service.list("user", "conv")).thenReturn(List.of(presentation));
+        assertEquals(ArtifactTool.NO_DOCUMENT, tool.readDocument(null, context()));
+
+        when(service.list("user", "conv")).thenReturn(List.of(document(ID, "Courrier", null), presentation));
         when(service.get("user", "conv", ID)).thenReturn(document(ID, "Courrier", "# Texte"));
         var read = tool.readDocument(" ", context());
         assertTrue(read.contains("Courrier") && read.endsWith("# Texte"), read);
@@ -103,14 +108,21 @@ class ArtifactToolTest {
 
     @Test
     void readDocument_unknownOrInvalidId() {
+        var presentation = UUID.randomUUID();
+        when(service.list("user", "conv")).thenReturn(List.of(document(ID, "Courrier", null),
+                new Artifact(presentation, "user", "conv", Artifact.PRESENTATION, "Diapos", null, NOW, NOW)));
         assertEquals(ArtifactTool.UNKNOWN_DOCUMENT.formatted("abc"), tool.readDocument("abc", context()));
+        assertEquals(ArtifactTool.UNKNOWN_DOCUMENT.formatted(presentation),
+                tool.readDocument(presentation.toString(), context()));
         when(service.get("user", "conv", ID)).thenThrow(ArtifactException.notFound());
         assertEquals(ArtifactTool.UNKNOWN_DOCUMENT.formatted(ID), tool.readDocument(ID.toString(), context()));
+        verify(service, never()).get("user", "conv", presentation);
         assertEquals(ToolCallRecord.STATUS_NO_RESULT, ToolCallRecorder.statusOf(ArtifactTool.UNKNOWN_DOCUMENT));
     }
 
     @Test
     void editDocument_appliesTheEditsOrTheFullContent() {
+        when(service.list("user", "conv")).thenReturn(List.of(document(ID, "Courrier", null)));
         var edits = List.of(new ArtifactService.Edit("acceptée", "refusée"));
         when(service.edit("user", "conv", ID, edits, null)).thenReturn(document(ID, "Courrier", "refusée"));
         when(service.update("user", "conv", ID, "Titre", "Nouveau")).thenReturn(document(ID, "Titre", "Nouveau"));
@@ -136,6 +148,7 @@ class ArtifactToolTest {
         assertEquals(ArtifactTool.EDITS_AND_CONTENT, tool.editDocument(ID.toString(), edits, "c", null, context()));
         verifyNoInteractions(service);
 
+        when(service.list("user", "conv")).thenReturn(List.of(document(ID, "Courrier", null)));
         when(service.edit("user", "conv", ID, edits, null))
                 .thenThrow(ArtifactException.invalid("Remplacement n°1 : texte à remplacer introuvable."));
         assertEquals("<error>Modification impossible : Remplacement n°1 : texte à remplacer introuvable.</error>",

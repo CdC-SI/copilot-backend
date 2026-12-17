@@ -38,6 +38,7 @@ import zas.admin.zec.backend.rag.token.WorkspaceToken;
 import zas.admin.zec.backend.tools.ArtifactTool;
 import zas.admin.zec.backend.tools.ConversationAttachmentTool;
 import zas.admin.zec.backend.tools.DocumentTool;
+import zas.admin.zec.backend.tools.PresentationTool;
 import zas.admin.zec.backend.tools.RAGTool;
 import zas.admin.zec.backend.tools.ToolApprovalService;
 import zas.admin.zec.backend.tools.ToolCallRecorder;
@@ -59,7 +60,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Stratégie {@link ChatService} "fonctionnalités complètes" : un unique {@link ChatClient} auquel
  * sont attribués les tools {@link RAGTool} (recherche documentaire sémantique), {@link DocumentTool}
  * (récupération exacte par métadonnées : liens sortants, chunks voisins, processus métier) et
- * {@link ConversationAttachmentTool} (pièces jointes), {@link ArtifactTool} (documents, F4a) et {@link TranslationTool} (traduction, F7) si zia-translation est
+ * {@link ConversationAttachmentTool} (pièces jointes), {@link ArtifactTool} (documents, F4a), {@link PresentationTool} (présentations, F24a) et {@link TranslationTool} (traduction, F7) si zia-translation est
  * configuré. Le LLM décide lui-même d'invoquer ces tools via
  * tool-calling, sauf lorsque le workspace est fourni explicitement dans la question (correction d'une
  * inférence précédente) : une consigne prioritaire est alors ajoutée au message utilisateur courant pour rendre
@@ -112,6 +113,7 @@ public class RAGChatService extends AbstractChatService {
                           ConversationAttachmentTool attachmentTool,
                           TranslationTool translationTool,
                           ArtifactTool artifactTool,
+                          PresentationTool presentationTool,
                           WorkspaceInferenceMonitoringService workspaceInferenceMonitoringService,
                           DocumentToolProperties documentToolProperties,
                           AttachmentRepository attachmentRepository,
@@ -123,8 +125,9 @@ public class RAGChatService extends AbstractChatService {
         this.internalChatClient = chatClientBuilder.build();
         this.translationTools = translationTool.available();
         this.toolCallbacks = translationTools
-                ? ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, translationTool)
-                : ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool);
+                ? ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool,
+                translationTool)
+                : ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool);
         this.mcpToolProvider = mcpToolProvider;
         this.conversationDossierRepository = conversationDossierRepository;
         this.workspaceInferenceMonitoringService = workspaceInferenceMonitoringService;
