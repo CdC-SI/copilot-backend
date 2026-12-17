@@ -27,7 +27,7 @@ public record Presentation(List<Slide> slides) {
     static final int MAX_LEVEL = 2;
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Pattern BULLET = Pattern.compile("^( *)(?:[-•*] +)*(.*)$");
+    private static final Pattern BULLET = Pattern.compile("^( *+)(?:[-•*] ++)*+(.*)$");
 
     /**
      * Diapositive : {@code title} (titre et sous-titre), {@code content} (titre et puces) ou {@code two_columns} (titre,
