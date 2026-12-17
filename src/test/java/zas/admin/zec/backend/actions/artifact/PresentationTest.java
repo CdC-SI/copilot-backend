@@ -42,6 +42,10 @@ class PresentationTest {
                 List.of("Nouveau")))).normalized();
 
         assertEquals(presentation, Presentation.parse(presentation.toJson()));
+        var signs = new Presentation(List.of(slide(null, "Écarts", null, List.of("- - 5 %", "-5 %"), null)))
+                .normalized();
+        assertEquals(List.of("5 %", "-5 %"), signs.slides().getFirst().bullets());
+        assertEquals(signs, Presentation.parse(signs.toJson()));
         assertEquals("Plan de présentation illisible (JSON attendu : {\"slides\": [...]}).",
                 assertThrows(ArtifactException.class, () -> Presentation.parse("# Markdown")).detail());
         assertThrows(ArtifactException.class, () -> Presentation.parse("null"));

@@ -134,7 +134,12 @@ public class ArtifactController {
         if (!Artifact.PRESENTATION.equals(artifact.type())) {
             throw ArtifactException.invalid("Cet artefact n'est pas une présentation.");
         }
-        var etag = "\"%d-%d\"".formatted(artifact.updatedAt().toEpochMilli(), number);
+        var count = Presentation.parse(artifact.content()).slides().size();
+        if (number < 1 || number > count) {
+            throw Presentation.unknownSlide(number, count);
+        }
+        var updatedAt = artifact.updatedAt();
+        var etag = "\"%d.%09d-%d\"".formatted(updatedAt.getEpochSecond(), updatedAt.getNano(), number);
         if (request.checkNotModified(etag)) {
             return null;
         }

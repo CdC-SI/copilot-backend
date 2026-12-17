@@ -280,7 +280,7 @@ class ControllerSecurityTest {
         when(artifactService.update(anyString(), anyString(), any(), any(), any())).thenReturn(artifact);
         when(artifactExporter.export(any(), any())).thenReturn(new byte[]{1});
         var presentation = new Artifact(UUID.fromString(PRESENTATION_ID), "uuid", "c1", Artifact.PRESENTATION, "Deck",
-                "{}", Instant.EPOCH, Instant.EPOCH);
+                "{\"slides\":[{\"title\":\"Deck\"}]}", Instant.EPOCH, Instant.EPOCH);
         when(artifactService.get(anyString(), anyString(), eq(UUID.fromString(PRESENTATION_ID)))).thenReturn(presentation);
         when(presentationRenderer.png(any(), anyInt())).thenReturn(new byte[]{1});
     }

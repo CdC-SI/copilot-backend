@@ -151,6 +151,8 @@ class ArtifactControllerTest {
         mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 3).principal(principal))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
+        mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 3).principal(principal).header("If-None-Match", "*"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

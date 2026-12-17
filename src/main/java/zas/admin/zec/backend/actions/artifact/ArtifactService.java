@@ -70,8 +70,7 @@ public class ArtifactService {
         var updated = new ArrayList<>(Presentation.parse(current.content()).slides());
         slides.forEach((number, slide) -> {
             if (number == null || number < 1 || number > updated.size()) {
-                throw ArtifactException.invalid("Diapositive n°%s inexistante (1 à %d).".formatted(number,
-                        updated.size()));
+                throw Presentation.unknownSlide(number, updated.size());
             }
             updated.set(number - 1, slide);
         });
@@ -141,7 +140,7 @@ public class ArtifactService {
         if (content == null || content.isBlank()) {
             throw ArtifactException.invalid("Contenu vide.");
         }
-        if (Artifact.PRESENTATION.equals(type)) {
+        if (Artifact.PRESENTATION.equals(type) && content.length() <= MAX_CONTENT_LENGTH) {
             content = Presentation.parse(content).toJson();
         }
         if (content.length() > MAX_CONTENT_LENGTH) {

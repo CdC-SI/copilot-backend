@@ -27,7 +27,7 @@ public record Presentation(List<Slide> slides) {
     static final int MAX_LEVEL = 2;
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Pattern BULLET = Pattern.compile("^( *)(?:[-•*] +)?(.*)$");
+    private static final Pattern BULLET = Pattern.compile("^( *)(?:[-•*] +)*(.*)$");
 
     /**
      * Diapositive : {@code title} (titre et sous-titre), {@code content} (titre et puces) ou {@code two_columns} (titre,
@@ -146,6 +146,11 @@ public record Presentation(List<Slide> slides) {
             throw invalid(number, "%s trop long (%d caractères au plus).".formatted(field, MAX_TEXT_LENGTH));
         }
         return stripped;
+    }
+
+    /** Erreur d'un numéro de diapositive hors de 1 à {@code count}. */
+    public static ArtifactException unknownSlide(Integer number, int count) {
+        return ArtifactException.invalid("Diapositive n°%s inexistante (1 à %d).".formatted(number, count));
     }
 
     private static ArtifactException invalid(int number, String detail) {

@@ -73,7 +73,7 @@ public class PresentationRenderer {
         var presentation = Presentation.parse(artifact.content());
         int count = presentation.slides().size();
         if (number < 1 || number > count) {
-            throw ArtifactException.invalid("Diapositive n°%d inexistante (1 à %d).".formatted(number, count));
+            throw Presentation.unknownSlide(number, count);
         }
         try (var ppt = build(artifact, presentation, number)) {
             var slides = ppt.getSlides();

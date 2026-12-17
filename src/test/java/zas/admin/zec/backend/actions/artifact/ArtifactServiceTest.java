@@ -143,6 +143,9 @@ class ArtifactServiceTest {
                 artifact.content());
         assertThrows(ArtifactException.class,
                 () -> service.create("user", "conv", Artifact.PRESENTATION, "t", "# Markdown"));
+        assertEquals("Contenu trop long (%d caractères au plus).".formatted(ArtifactService.MAX_CONTENT_LENGTH),
+                assertThrows(ArtifactException.class, () -> service.create("user", "conv", Artifact.PRESENTATION,
+                        "t", "{\"slides\":[]}" + " ".repeat(ArtifactService.MAX_CONTENT_LENGTH))).detail());
         storedPresentation();
         assertThrows(ArtifactException.class, () -> service.update("user", "conv", ID, null, "{\"slides\":[]}"));
         verify(repository, never()).update(any());
