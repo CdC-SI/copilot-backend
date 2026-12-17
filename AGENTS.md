@@ -140,6 +140,14 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   conversation ; les refus (`ArtifactException`) sont rendus à l'agent en message, au front en 400/404. Export
   (F4a2, `ArtifactExporter`) : `GET …/artifacts/{artifactId}/export?format=docx|pdf`, Markdown CommonMark et tableaux
   GFM vers DOCX (POI XWPF) ou PDF (openhtmltopdf) ; HTML brut échappé, aucune ressource externe chargée.
+- **Présentations** (F24a, ctions/artifact) : type d'artefact presentation, contenu = plan JSON (Presentation :
+  diapositives 	itle, content ou 	wo_columns, puces sur trois niveaux par indentation, notes), validé et normalisé
+  à chaque écriture. Outils create_presentation, ead_presentation, dit_presentation (PresentationTool, liste
+  complète ou remplacement par numéro). PresentationRenderer remplit le modèle officiel
+  src/main/resources/templates/zas_pptx_default.pptx (POI XSLF, diapositives d'exemple retirées, pied de page
+  « titre / date » et numéro copiés de la mise en page) : xport?format=pptx et aperçu
+  GET …/artifacts/{artifactId}/slides/{n} (PNG 1280 px, ETag). Sans Arial dans l'image, les aperçus utilisent la
+  police de repli (DejaVu Sans) ; le PPTX garde celle du modèle. Les outils d'un type ignorent les artefacts de l'autre.
 
 ## Bonnes pratiques
 

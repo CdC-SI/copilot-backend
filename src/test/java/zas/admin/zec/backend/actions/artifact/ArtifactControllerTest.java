@@ -38,12 +38,17 @@ class ArtifactControllerTest {
             .header("alg", "none").subject("jdoe").build());
     private final Artifact document = new Artifact(ID, "user-a", "conv-1", Artifact.DOCUMENT, "Courrier", "# Texte",
             Instant.parse("2026-01-01T10:00:00Z"), Instant.parse("2026-01-01T10:05:00Z"));
+    private final Artifact presentation = new Artifact(ID, "user-a", "conv-1", Artifact.PRESENTATION, "Rente AI",
+            "{\"slides\":[{\"layout\":\"title\",\"title\":\"Rente AI\"},{\"title\":\"Points\",\"bullets\":[\"Un\"]}]}",
+            document.createdAt(), document.updatedAt());
+    private static final PresentationRenderer RENDERER = new PresentationRenderer();
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         when(userService.getUuid("jdoe")).thenReturn("user-a");
-        mvc = MockMvcBuilders.standaloneSetup(new ArtifactController(userService, service, new ArtifactExporter()))
+        mvc = MockMvcBuilders.standaloneSetup(new ArtifactController(userService, service, new ArtifactExporter(),
+                        RENDERER))
                 .setControllerAdvice(new ExceptionsHandler())
                 .build();
     }
@@ -110,6 +115,51 @@ class ArtifactControllerTest {
                 .andExpect(header().string("Content-Type", ArtifactExporter.Format.DOCX.mediaType()));
         mvc.perform(get(PATH + "/{id}/export", ID).param("format", "odt").principal(principal)
                         .accept(MediaType.APPLICATION_PDF))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
+    }
+
+    @Test
+    void export_ofAPresentation_isAPptx_only() throws Exception {
+        when(service.get("user-a", "conv-1", ID)).thenReturn(presentation);
+
+        mvc.perform(get(PATH + "/{id}/export", ID).param("format", "PPTX").principal(principal))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", containsString("presentationml.presentation")))
+                .andExpect(header().string("Content-Disposition", containsString("Rente AI.pptx")))
+                .andExpect(content().string(startsWith("PK")));
+        mvc.perform(get(PATH + "/{id}/export", ID).param("format", "docx").principal(principal))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
+
+        when(service.get("user-a", "conv-1", ID)).thenReturn(document);
+        mvc.perform(get(PATH + "/{id}/export", ID).param("format", "pptx").principal(principal))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void slide_returnsAPngWithAnETag_then304() throws Exception {
+        when(service.get("user-a", "conv-1", ID)).thenReturn(presentation);
+
+        var etag = mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 2).principal(principal))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "image/png"))
+                .andExpect(header().string("Cache-Control", containsString("no-cache")))
+                .andReturn().getResponse().getHeader("ETag");
+        mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 2).principal(principal).header("If-None-Match", etag))
+                .andExpect(status().isNotModified());
+        mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 3).principal(principal))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
+        mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 3).principal(principal).header("If-None-Match", "*"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void slide_ofADocument_is400() throws Exception {
+        when(service.get("user-a", "conv-1", ID)).thenReturn(document);
+
+        mvc.perform(get(PATH + "/{id}/slides/{number}", ID, 1).principal(principal))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.MESSAGE").value("ARTIFACT_INVALID"));
     }
