@@ -13,6 +13,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import zas.admin.zec.backend.actions.mail.UserEmailService;
 import zas.admin.zec.backend.config.ExceptionsHandler;
 import zas.admin.zec.backend.config.security.ZasUser;
 import zas.admin.zec.backend.tools.SecurityLogging;
@@ -39,11 +40,12 @@ class UserControllerTest {
 
     private final UserService userService = mock(UserService.class);
     private final SecurityLogging securityLogging = mock(SecurityLogging.class);
+    private final UserEmailService userEmailService = mock(UserEmailService.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new UserController(userService, securityLogging))
+        mvc = MockMvcBuilders.standaloneSetup(new UserController(userService, securityLogging, userEmailService))
                 .setControllerAdvice(new ExceptionsHandler())
                 .build();
     }
@@ -84,6 +86,21 @@ class UserControllerTest {
         mvc.perform(get("/api/users/authenticated").principal(zasUser(List.of(gaime))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.features[0]").value("DOSSIER"));
+    }
+
+    /** F25a : l'envoi de mails, s'il est activé, est annoncé aux seuls utilisateurs actifs. */
+    @Test
+    void authenticated_mailEnabled_hasMailFeatureForActiveUsersOnly() throws Exception {
+        when(userEmailService.enabled()).thenReturn(true);
+        when(userService.getByUsername("jdoe")).thenReturn(
+                new User("jdoe", "Jane", "Doe", UserStatus.ACTIVE, List.of(Role.USER), List.of(), false));
+        when(userService.getByUsername("ext")).thenReturn(
+                new User("ext", "Max", "Muster", UserStatus.PENDING_ACTIVATION, List.of(Role.USER), List.of(), false));
+
+        mvc.perform(get("/api/users/authenticated").principal(zasUser()))
+                .andExpect(jsonPath("$.features[0]").value("MAIL"));
+        mvc.perform(get("/api/users/authenticated").principal(new TestingAuthenticationToken("ext", null)))
+                .andExpect(jsonPath("$.features").isEmpty());
     }
 
     @Test

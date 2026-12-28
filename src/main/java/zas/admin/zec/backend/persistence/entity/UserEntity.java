@@ -38,4 +38,8 @@ public class UserEntity {
 
     @Column(name = "internal_user")
     private boolean internalUser;
+
+    /** Adresse mail validée (F25a), {@code null} tant qu'aucune adresse n'a été validée. */
+    @Column(name = "email")
+    private String email;
 }

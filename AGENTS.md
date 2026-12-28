@@ -151,6 +151,9 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
 - **Langues sources validées** (F29, `actions/translation`) : liste tenue par les administrateurs
   (`translation_source_language` : code ISO 639-1, date de validation, remarque), lue par tous
   (`GET /api/translation/source-languages`) pour l'aide ; purement informative, sans effet sur les outils de traduction.
+- **Adresse mail de l'utilisateur** (F25a, `actions/mail`, `zia.mail.*`) : validée par un code à 6 chiffres envoyé
+  par SMTP (`/api/users/me/email`, `POST …/verify`) ; seule une adresse validée est stockée (`users.email`), le code
+  en attente l'est haché (`email_verification`). Feature `MAIL` si le mail est activé et l'utilisateur actif.
 
 ## Bonnes pratiques
 
