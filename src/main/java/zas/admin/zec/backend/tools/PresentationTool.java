@@ -58,7 +58,9 @@ public class PresentationTool {
             panneau « Artefacts » où il peut la parcourir et la télécharger (PPTX). À utiliser quand l'utilisateur \
             demande des diapositives ou une présentation. Vous rédigez le plan (titres, puces, notes) : la mise en \
             forme est automatique. Commencer par une diapositive de titre ; une idée par diapositive. Pour modifier \
-            une présentation existante, utiliser edit_presentation. Pas de marqueurs de citation [n] : sources citées \
+            une présentation existante, utiliser edit_presentation. Pour tirer une présentation d'un document \
+            (conversion), lire le document avec read_document puis créer la présentation avec cet outil : le \
+            document est conservé. Pas de marqueurs de citation [n] : sources citées \
             par leur titre, dans une diapositive ou dans les notes.""")
     public String createPresentation(
             @ToolParam(description = "Titre de la présentation, repris dans le pied de page des diapositives.")

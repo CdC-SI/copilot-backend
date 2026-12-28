@@ -44,6 +44,7 @@ import zas.admin.zec.backend.rag.token.SourceToken;
 import zas.admin.zec.backend.rag.token.TextToken;
 import zas.admin.zec.backend.rag.token.Token;
 import zas.admin.zec.backend.rag.token.TurnTraceToken;
+import zas.admin.zec.backend.actions.artifact.Artifact;
 import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.tools.ArtifactTool;
 import zas.admin.zec.backend.tools.ConversationAttachmentTool;
@@ -62,6 +63,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -83,6 +85,7 @@ class RAGChatServiceTest {
     private final ChatModel chatModel = mock(ChatModel.class);
     private final McpToolProvider mcpToolProvider = mock(McpToolProvider.class);
     private final ConversationDossierRepository dossierRepository = mock(ConversationDossierRepository.class);
+    private final ArtifactService artifactService = mock(ArtifactService.class);
     private final RAGChatService service = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
             mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, PRESENTATION_TOOL,
             mock(WorkspaceInferenceMonitoringService.class),
@@ -90,7 +93,7 @@ class RAGChatServiceTest {
             new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
             new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
                    ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS, mock(ApplicationEventPublisher.class)),
-            mcpToolProvider, dossierRepository);
+            mcpToolProvider, dossierRepository, artifactService);
 
     private static final ConsultedSource PROCESS = new ConsultedSource("p", "business_process", "business_process",
             "Processus P", "https://bpanda/p", null, null, "2026.03.02", "Brouillon", "BP-1", null, List.of());
@@ -190,6 +193,26 @@ class RAGChatServiceTest {
                 .forEach(type -> assertFalse(service.supports(type), type.name()));
     }
 
+    /** F28 : documents et présentations de la conversation annoncés à l'agent, sans contenu, sur la question courante. */
+    @Test
+    void conversationArtifactsArePrefixedToTheCurrentQuestion() {
+        var documentId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        var presentationId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        when(artifactService.list("user-1", "conv")).thenReturn(List.of(
+                new Artifact(documentId, "user-1", "conv", Artifact.DOCUMENT, "Note \"rentes\"", null, null, null),
+                new Artifact(presentationId, "user-1", "conv", Artifact.PRESENTATION, "Rentes", null, null, null)));
+
+        answer(question(""), "Réponse.<turn_meta status=\"answer\" used=\"\"/>");
+
+        assertTrue(text(sentPrompt(), MessageType.USER).contains("""
+                <conversation_artifacts>
+                - type=document; id=00000000-0000-0000-0000-000000000001; title="Note 'rentes'"
+                - type=presentation; id=00000000-0000-0000-0000-000000000002; title="Rentes"
+                </conversation_artifacts>
+
+                Résume ta réponse."""), text(sentPrompt(), MessageType.USER));
+    }
+
     /**
      * Tour avec appel de tool simulé (le modèle simulé invoque lui-même le callback reçu) : jeton utilisateur transmis
      * au tool, citation résolue vers l'extrait lu, source affichée, workspace résolu, appel tracé.
@@ -205,7 +228,7 @@ class RAGChatServiceTest {
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
                         ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS,
                         mock(ApplicationEventPublisher.class)), mock(McpToolProvider.class),
-                mock(ConversationDossierRepository.class));
+                mock(ConversationDossierRepository.class), mock(ArtifactService.class));
         var document = new Document("doc-1", "La rente est versée chaque mois.",
                 Map.of("title", "Mémento rentes", "url", "https://x/rentes", "source", "memento"));
         Map<String, Object> seenContext = new HashMap<>();
@@ -300,7 +323,8 @@ class RAGChatServiceTest {
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
                         ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS,
-                        mock(ApplicationEventPublisher.class)), mcpToolProvider, dossierRepository);
+                        mock(ApplicationEventPublisher.class)), mcpToolProvider, dossierRepository,
+                mock(ArtifactService.class));
         when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
                 .map(RAGChatServiceTest::chunk));
