@@ -35,18 +35,20 @@ class SourceLanguageServiceTest {
 
     @Test
     void create_normalizesTheCodeAndTheRemark() {
-        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.insertIfAbsent(any(), any(), any())).thenReturn(1);
 
         var created = service.create(new SourceLanguage(" ES ", DAY, "  Validée par le service linguistique  "));
 
         assertThat(created).isEqualTo(new SourceLanguage("es", DAY, "Validée par le service linguistique"));
+        verify(repository).insertIfAbsent("es", DAY, "Validée par le service linguistique");
     }
 
     @Test
     void create_blankRemark_isStoredAsNull() {
-        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.insertIfAbsent(any(), any(), any())).thenReturn(1);
 
         assertThat(service.create(new SourceLanguage("pt", DAY, "  ")).remark()).isNull();
+        verify(repository).insertIfAbsent("pt", DAY, null);
     }
 
     @Test
@@ -54,17 +56,16 @@ class SourceLanguageServiceTest {
         assertThatThrownBy(() -> service.create(new SourceLanguage("xx", DAY, null)))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
-        verify(repository, never()).save(any());
+        verify(repository, never()).insertIfAbsent(any(), any(), any());
     }
 
     @Test
     void create_existingCode_isAConflict() {
-        when(repository.existsById("es")).thenReturn(true);
+        when(repository.insertIfAbsent("es", DAY, null)).thenReturn(0);
 
         assertThatThrownBy(() -> service.create(new SourceLanguage("es", DAY, null)))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
-        verify(repository, never()).save(any());
     }
 
     @Test

@@ -30,19 +30,16 @@ public class SourceLanguageService {
         return repository.findAllByOrderByCodeAsc().stream().map(SourceLanguageService::toDto).toList();
     }
 
-    @Transactional
     public SourceLanguage create(SourceLanguage language) {
         var code = normalize(language.code());
         if (!ISO_CODES.contains(code)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Code ISO 639-1 inconnu : " + code);
         }
-        if (repository.existsById(code)) {
+        var created = new SourceLanguage(code, language.validatedOn(), remark(language.remark()));
+        if (repository.insertIfAbsent(created.code(), created.validatedOn(), created.remark()) == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Langue déjà présente : " + code);
         }
-        var entity = new SourceLanguageEntity();
-        entity.setCode(code);
-        apply(entity, language.validatedOn(), language.remark());
-        return toDto(repository.save(entity));
+        return created;
     }
 
     @Transactional
@@ -63,7 +60,11 @@ public class SourceLanguageService {
 
     private static void apply(SourceLanguageEntity entity, LocalDate validatedOn, String remark) {
         entity.setValidatedOn(validatedOn);
-        entity.setRemark(remark == null || remark.isBlank() ? null : remark.strip());
+        entity.setRemark(remark(remark));
+    }
+
+    private static String remark(String remark) {
+        return remark == null || remark.isBlank() ? null : remark.strip();
     }
 
     private static String normalize(String code) {
