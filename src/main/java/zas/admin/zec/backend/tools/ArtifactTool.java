@@ -45,7 +45,9 @@ public class ArtifactTool {
             Crée un document (courrier, note, décision, synthèse…) au format Markdown, affiché à l'utilisateur dans \
             le panneau « Artefacts » où il peut le relire, le modifier et l'exporter. À utiliser quand l'utilisateur \
             demande de rédiger un document destiné à être retravaillé ou réutilisé, pas pour une simple réponse. \
-            Pour modifier un document existant, utiliser edit_document plutôt que d'en créer un nouveau. \
+            Pour modifier un document existant, utiliser edit_document plutôt que d'en créer un nouveau. Pour tirer \
+            un document d'une présentation (conversion), lire la présentation avec read_presentation puis créer le \
+            document avec cet outil : la présentation est conservée. \
             Le document est autonome : pas de marqueurs de citation [n] ; citer les sources par leur titre \
             (et leur lien s'il est connu).""")
     public String createDocument(

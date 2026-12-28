@@ -11,6 +11,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
+import zas.admin.zec.backend.actions.artifact.Artifact;
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.config.ChatClientConfig;
 import zas.admin.zec.backend.config.properties.DocumentToolProperties;
 import zas.admin.zec.backend.config.security.DossierAccess;
@@ -81,7 +83,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * tours anciens) ; chaque message utilisateur de l'historique, ainsi que la question courante,
  * est préfixé par le bloc {@code <retrieved_sources>} des documents consultés au tour précédent. La question
  * courante est de plus préfixée par le bloc {@code <conversation_attachments>} (fichiers attachés, sans contenu) :
- * l'agent les lit lui-même via {@code get_attachment_content}.</p>
+ * l'agent les lit lui-même via {@code get_attachment_content}, puis par le bloc {@code <conversation_artifacts>}
+ * (documents et présentations, sans contenu, F28).</p>
  */
 @Slf4j
 @Service
@@ -107,6 +110,9 @@ public class RAGChatService extends AbstractChatService {
     private final McpToolProvider mcpToolProvider;
     /** Dossier d'un assuré épinglé à la conversation (F9c), annoncé à l'agent avec l'outil des documents. */
     private final ConversationDossierRepository conversationDossierRepository;
+    /** Artefacts de la conversation (F28), annoncés à l'agent via {@code <conversation_artifacts>}. */
+    private final ArtifactService artifactService;
+
     public RAGChatService(@Qualifier(ChatClientConfig.INTERNAL_CHAT_CLIENT_BUILDER) ChatClient.Builder chatClientBuilder,
                           RAGTool ragTool,
                           DocumentTool documentTool,
@@ -121,7 +127,8 @@ public class RAGChatService extends AbstractChatService {
                           PromptRegistry promptRegistry,
                           ConversationMemory conversationMemory,
                           McpToolProvider mcpToolProvider,
-                          ConversationDossierRepository conversationDossierRepository) {
+                          ConversationDossierRepository conversationDossierRepository,
+                          ArtifactService artifactService) {
         this.internalChatClient = chatClientBuilder.build();
         this.translationTools = translationTool.available();
         this.toolCallbacks = translationTools
@@ -130,6 +137,7 @@ public class RAGChatService extends AbstractChatService {
                 : ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool);
         this.mcpToolProvider = mcpToolProvider;
         this.conversationDossierRepository = conversationDossierRepository;
+        this.artifactService = artifactService;
         this.workspaceInferenceMonitoringService = workspaceInferenceMonitoringService;
         this.documentToolProperties = documentToolProperties;
         this.attachmentRepository = attachmentRepository;
@@ -320,9 +328,17 @@ public class RAGChatService extends AbstractChatService {
         return attachmentRepository.findSummariesByConversationIdAndUserIdOrderByIdAsc(question.conversationId(), userId);
     }
 
+    /** Documents et présentations de la conversation (sans contenu), annoncés via {@code <conversation_artifacts>}. */
+    private List<Artifact> conversationArtifacts(Question question, String userId) {
+        if (question.conversationId() == null || question.conversationId().isBlank() || userId == null || userId.isBlank()) {
+            return List.of();
+        }
+        return artifactService.list(userId, question.conversationId());
+    }
+
     /**
      * Question courante préfixée des blocs ajoutés par le système, dans cet ordre : {@code <retrieved_sources>} du
-     * tour précédent, {@code <conversation_attachments>}, si l'outil des documents d'un assuré est offert,
+     * tour précédent, {@code <conversation_attachments>}, {@code <conversation_artifacts>} (F28), si l'outil des documents d'un assuré est offert,
      * {@code <conversation_dossier>} (dossier épinglé à la conversation, F9c) et {@code <detected_navs>} (F9a), puis,
      * si l'utilisateur a choisi le workspace, la consigne prioritaire de recherche obligatoire.
      * Ces blocs ne sont pas persistés et ne concernent que le dernier message : le system prompt et l'historique restent
@@ -342,6 +358,7 @@ public class RAGChatService extends AbstractChatService {
             message = withContextBlock(NavsDetector.render(question.query()), message);
             message = withContextBlock(conversationDossier(question, userId), message);
         }
+        message = withContextBlock(ConversationArtifactsRenderer.render(conversationArtifacts(question, userId)), message);
         message = withContextBlock(ConversationAttachmentsRenderer.render(conversationAttachments(question, userId)), message);
         return withContextBlock(retrievedSourcesForCurrentTurn(conversationHistory), message);
     }
