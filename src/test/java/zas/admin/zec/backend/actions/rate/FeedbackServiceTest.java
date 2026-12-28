@@ -152,14 +152,14 @@ class FeedbackServiceTest {
     }
 
     @Test
-    @DisplayName("a translation error copies the source text and metadata of the translation holding the segment, and notifies")
-    void sendTranslationFeedback_error_copiesTheMatchingTranslation() {
+    @DisplayName("a translation error copies the source text and metadata of the translation at the given index, and notifies")
+    void sendTranslationFeedback_error_copiesTheIndexedTranslation() {
         givenTranslations(
                 Map.of("sourceText", "Guten Tag", "translatedText", "Bonjour"),
                 Map.of("sourceText", "Die Hilflosenentschädigung", "translatedText", "L’indemnité d’impuissance",
                         "metadata", Map.of("model", "m1", "promptName", "p", "promptVersion", "3",
                                 "sourceLanguage", "Allemand", "targetLanguage", "fr")));
-        var feedback = new TranslationFeedback("conv1", "msg1", false, "impuissance", 14, "L’indemnité d’impuissance",
+        var feedback = new TranslationFeedback("conv1", "msg1", 1, false, "impuissance", 14, "L’indemnité d’impuissance",
                 TranslationErrorType.TERMINOLOGY, "impotent", null);
 
         feedbackService.sendFeedback("user1", feedback);
@@ -177,19 +177,50 @@ class FeedbackServiceTest {
         assertEquals("3", saved.getPromptVersion());
         assertEquals("Allemand", saved.getSourceLanguage());
         assertEquals("user1", saved.getUserUuid());
+        assertEquals(1, saved.getTranslationIndex());
         verify(notificationService).notifyNegativeFeedback(saved);
     }
 
     @Test
-    @DisplayName("a translation 👍 without segment overwrites the previous one, on the first translation")
+    @DisplayName("a passage shared by two translations is attached to the one at the given index")
+    void sendTranslationFeedback_commonPassage_usesTheIndex() {
+        givenTranslations(
+                Map.of("sourceText", "Stand 2026", "translatedText", "État 2026", "metadata", Map.of("targetLanguage", "fr")),
+                Map.of("sourceText", "Stato 2026", "translatedText", "Stand 2026", "metadata", Map.of("targetLanguage", "de")));
+        var feedback = new TranslationFeedback("conv1", "msg1", 1, false, "2026", 6, "Stand 2026",
+                TranslationErrorType.NUMBERS_NAMES, "2025", null);
+
+        feedbackService.sendFeedback("user1", feedback);
+
+        ArgumentCaptor<MessageFeedbackEntity> captor = ArgumentCaptor.forClass(MessageFeedbackEntity.class);
+        verify(messageFeedbackRepository).save(captor.capture());
+        assertEquals("Stato 2026", captor.getValue().getQuestion());
+        assertEquals("de", captor.getValue().getTargetLanguage());
+        assertEquals(1, captor.getValue().getTranslationIndex());
+    }
+
+    @Test
+    @DisplayName("an index out of range, or no index with several translations, is not found")
+    void sendTranslationFeedback_invalidIndex_throws() {
+        givenTranslations(Map.of("translatedText", "Bonjour"), Map.of("translatedText", "Salut"));
+
+        assertThrows(TranslationNotFoundException.class, () -> feedbackService.sendFeedback("user1",
+                new TranslationFeedback("conv1", "msg1", 2, true, null, null, null, null, null, null)));
+        assertThrows(TranslationNotFoundException.class, () -> feedbackService.sendFeedback("user1",
+                new TranslationFeedback("conv1", "msg1", null, true, null, null, null, null, null, null)));
+        verify(messageFeedbackRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a translation 👍 without segment overwrites the previous one of the same translation")
     void sendTranslationFeedback_wholeThumbsUp_overwrites() {
         givenTranslations(Map.of("sourceText", "Guten Tag", "translatedText", "Bonjour"));
         MessageFeedbackEntity existing = new MessageFeedbackEntity();
         existing.setFeedbackType(FeedbackType.TRANSLATION);
-        when(messageFeedbackRepository.findFirstByUserUuidAndConversationUuidAndMessageUuidAndFeedbackTypeAndSegmentIsNullOrderByIdDesc(
-                "user1", "conv1", "msg1", FeedbackType.TRANSLATION)).thenReturn(Optional.of(existing));
+        when(messageFeedbackRepository.findFirstByUserUuidAndConversationUuidAndMessageUuidAndFeedbackTypeAndTranslationIndexAndSegmentIsNullOrderByIdDesc(
+                "user1", "conv1", "msg1", FeedbackType.TRANSLATION, 0)).thenReturn(Optional.of(existing));
 
-        feedbackService.sendFeedback("user1", new TranslationFeedback("conv1", "msg1", true, null, null, null, null, null, "top"));
+        feedbackService.sendFeedback("user1", new TranslationFeedback("conv1", "msg1", null, true, null, null, null, null, null, "top"));
 
         verify(messageFeedbackRepository).save(existing);
         assertEquals(1, existing.getScore());
@@ -206,7 +237,7 @@ class FeedbackServiceTest {
         otherUser.setUserId("user2");
         otherUser.setTranslationMeta(List.of(Map.of("translatedText", "Bonjour")));
         when(conversationRepository.findByConversationIdAndMessageId("conv1", "msg1")).thenReturn(Optional.of(otherUser));
-        var feedback = new TranslationFeedback("conv1", "msg1", true, null, null, null, null, null, null);
+        var feedback = new TranslationFeedback("conv1", "msg1", null, true, null, null, null, null, null, null);
 
         assertThrows(TranslationNotFoundException.class, () -> feedbackService.sendFeedback("user1", feedback));
 

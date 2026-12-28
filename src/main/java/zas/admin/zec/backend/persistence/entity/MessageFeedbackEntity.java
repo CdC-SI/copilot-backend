@@ -25,6 +25,9 @@ public class MessageFeedbackEntity extends AbstractFeedbackEntity {
     @Column(name = "segment", columnDefinition = "text")
     private String segment;
 
+    @Column(name = "translation_index")
+    private Integer translationIndex;
+
     @Column(name = "segment_offset")
     private Integer segmentOffset;
 

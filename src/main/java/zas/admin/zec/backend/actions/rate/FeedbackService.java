@@ -13,7 +13,6 @@ import zas.admin.zec.backend.persistence.repository.SourceFeedbackRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity.FeedbackType.NEGATIVE;
 import static zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity.FeedbackType.POSITIVE;
@@ -56,16 +55,19 @@ public class FeedbackService {
      * @throws TranslationNotFoundException message absent pour cet utilisateur, ou sans traduction
      */
     public void sendFeedback(String userId, TranslationFeedback feedback) {
-        Map<String, Object> translation = findTranslation(userId, feedback);
+        List<Map<String, Object>> translations = findTranslations(userId, feedback);
+        int index = translationIndex(translations, feedback);
+        Map<String, Object> translation = translations.get(index);
         MessageFeedbackEntity entity = feedback.segment() == null
-                ? messageFeedbackRepository.findFirstByUserUuidAndConversationUuidAndMessageUuidAndFeedbackTypeAndSegmentIsNullOrderByIdDesc(
-                        userId, feedback.conversationId(), feedback.messageId(), FeedbackType.TRANSLATION)
+                ? messageFeedbackRepository.findFirstByUserUuidAndConversationUuidAndMessageUuidAndFeedbackTypeAndTranslationIndexAndSegmentIsNullOrderByIdDesc(
+                        userId, feedback.conversationId(), feedback.messageId(), FeedbackType.TRANSLATION, index)
                         .orElseGet(MessageFeedbackEntity::new)
                 : new MessageFeedbackEntity();
         entity.setUserUuid(userId);
         entity.setConversationUuid(feedback.conversationId());
         entity.setMessageUuid(feedback.messageId());
         entity.setFeedbackType(FeedbackType.TRANSLATION);
+        entity.setTranslationIndex(index);
         entity.setScore(feedback.isPositive() ? 1 : -1);
         entity.setComment(feedback.comment());
         entity.setTimestamp(LocalDateTime.now());
@@ -88,20 +90,22 @@ public class FeedbackService {
         notifyIfNegative(entity);
     }
 
-    /** La traduction qui contient le passage ; sans passage, ou si aucune ne le contient, la première. */
-    private Map<String, Object> findTranslation(String userId, TranslationFeedback feedback) {
-        List<Map<String, Object>> translations = conversationRepository
+    private List<Map<String, Object>> findTranslations(String userId, TranslationFeedback feedback) {
+        return conversationRepository
                 .findByConversationIdAndMessageId(feedback.conversationId(), feedback.messageId())
                 .filter(message -> userId.equals(message.getUserId()))
                 .map(message -> message.getTranslationMeta())
                 .filter(items -> !items.isEmpty())
                 .orElseThrow(() -> new TranslationNotFoundException(feedback.conversationId(), feedback.messageId()));
-        return Optional.ofNullable(feedback.segment())
-                .flatMap(segment -> translations.stream()
-                        .filter(item -> text(item.get("translatedText")) != null
-                                && text(item.get("translatedText")).contains(segment))
-                        .findFirst())
-                .orElse(translations.getFirst());
+    }
+
+    /** Le rang indiqué par le client, validé ; sans rang, seule l'unique traduction du message est sans ambiguïté. */
+    private static int translationIndex(List<Map<String, Object>> translations, TranslationFeedback feedback) {
+        Integer index = feedback.translationIndex();
+        if (index == null ? translations.size() == 1 : index < translations.size()) {
+            return index == null ? 0 : index;
+        }
+        throw new TranslationNotFoundException(feedback.conversationId(), feedback.messageId());
     }
 
     private static String text(Object value) {

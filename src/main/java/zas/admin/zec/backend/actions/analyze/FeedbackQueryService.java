@@ -17,7 +17,6 @@ import zas.admin.zec.backend.persistence.repository.SourceFeedbackRepository;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -53,12 +52,8 @@ public class FeedbackQueryService {
     public List<MessageFeedback> listMessages(String range, boolean includeDetails, FeedbackStatus status,
                                               FeedbackCategory category, FeedbackType type) {
         TimeWindow w = window(range);
-        return msgRepo.findByTimestampBetween(w.start(), w.end())
+        return msgRepo.search(type, w.start(), w.end(), status, category)
                 .stream()
-                .filter(m -> m.getFeedbackType() == type)
-                .filter(m -> status == null || m.getStatus() == status)
-                .filter(m -> category == null || m.getCategory() == category)
-                .sorted(Comparator.comparing(MessageFeedbackEntity::getTimestamp).reversed())
                 .map(m -> toMessageDTO(m, includeDetails))
                 .toList();
     }
@@ -137,7 +132,7 @@ public class FeedbackQueryService {
                 e.getId(), e.getUserUuid(), e.getConversationUuid(), e.getMessageUuid(),
                 e.getScore(), e.getComment(), e.getTimestamp().atZone(ZoneId.systemDefault()).toInstant(),
                 e.getQuestion(), e.getAnswer(), sources, e.getStatus(), e.getCategory(),
-                e.getFeedbackType(), e.getSegment(), e.getSentence(), e.getErrorType(), e.getCorrection(),
+                e.getFeedbackType(), e.getSegment(), e.getSegmentOffset(), e.getSentence(), e.getErrorType(), e.getCorrection(),
                 e.getSourceLanguage(), e.getTargetLanguage(), e.getModel(), e.getPromptVersion()
         );
     }

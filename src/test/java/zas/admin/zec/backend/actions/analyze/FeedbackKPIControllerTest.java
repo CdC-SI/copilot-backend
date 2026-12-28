@@ -54,7 +54,8 @@ class FeedbackKPIControllerTest {
         mvc.perform(get("/api/feedback/messages").param("range", "30d").param("includeDetails", "true")
                         .param("status", "NEW").param("category", "WRONG_ANSWER"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].messageUuid").value("m1"));
+                .andExpect(jsonPath("$[0].messageUuid").value("m1"))
+                .andExpect(jsonPath("$[0].segmentOffset").value(3));
     }
 
     @Test
@@ -121,6 +122,6 @@ class FeedbackKPIControllerTest {
     private static FeedbackDTO.MessageFeedback message() {
         return new FeedbackDTO.MessageFeedback(1L, "u1", "c1", "m1", 1, null, Instant.parse("2024-01-01T10:00:00Z"),
                 null, null, List.of(), FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER,
-                FeedbackType.ANSWER, null, null, null, null, null, null, null, null);
+                FeedbackType.ANSWER, null, 3, null, null, null, null, null, null, null);
     }
 }

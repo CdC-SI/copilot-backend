@@ -22,8 +22,13 @@ import tools.jackson.databind.json.JsonMapper;
 import zas.admin.zec.backend.actions.upload.model.EmbeddingStatus;
 import zas.admin.zec.backend.observability.CorrelationId;
 import zas.admin.zec.backend.persistence.entity.DocumentEntity;
+import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
+import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
+import zas.admin.zec.backend.persistence.entity.MessageFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.TempSourceDocumentEntity;
 import zas.admin.zec.backend.persistence.repository.DocumentRepository;
+import zas.admin.zec.backend.persistence.repository.MessageFeedbackRepository;
 import zas.admin.zec.backend.persistence.repository.TempSourceDocumentRepository;
 
 import java.net.URI;
@@ -200,11 +205,12 @@ class MigrationStartupIT {
         jdbcTemplate.update("insert into chat_feedback (user_uuid, conversation_uuid, message_uuid, score, comment, timestamp)"
                 + " values (?, ?, ?, ?, ?, ?)", "migration-it-user", "c1", "m1", 1, "x".repeat(300), LocalDateTime.now());
 
-        var row = jdbcTemplate.queryForMap("select feedback_type, status, segment, error_type, model, length(comment) as len"
+        var row = jdbcTemplate.queryForMap("select feedback_type, status, segment, translation_index, error_type, model, length(comment) as len"
                 + " from chat_feedback where user_uuid = 'migration-it-user'");
         assertEquals("ANSWER", row.get("feedback_type"));
         assertEquals("NEW", row.get("status"));
         assertNull(row.get("segment"));
+        assertNull(row.get("translation_index"));
         assertNull(row.get("error_type"));
         assertNull(row.get("model"));
         assertEquals(300, ((Number) row.get("len")).intValue());
@@ -213,6 +219,47 @@ class MigrationStartupIT {
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbcTemplate.update(
                 "insert into chat_feedback (user_uuid, conversation_uuid, message_uuid, score, feedback_type, error_type)"
                         + " values ('migration-it-user', 'c1', 'm1', -1, 'ANSWER', 'OMISSION')"));
+    }
+
+    @Autowired
+    private MessageFeedbackRepository messageFeedbackRepository;
+
+    @Test
+    @Transactional
+    void messageFeedbackSearchFiltersTypeStatusAndCategoryInTheDatabaseNewestFirst() {
+        var t0 = LocalDateTime.of(2026, 1, 10, 12, 0);
+        var older = feedback(FeedbackType.ANSWER, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, t0);
+        var newer = feedback(FeedbackType.ANSWER, FeedbackStatus.NEW, FeedbackCategory.WRONG_SOURCE, t0.plusHours(1));
+        feedback(FeedbackType.ANSWER, FeedbackStatus.TREATED, FeedbackCategory.WRONG_ANSWER, t0);
+        var translation = feedback(FeedbackType.TRANSLATION, FeedbackStatus.NEW, null, t0);
+        var from = t0.minusDays(1);
+        var to = t0.plusDays(1);
+
+        assertEquals(List.of(newer.getId(), older.getId()), ids(messageFeedbackRepository.search(
+                FeedbackType.ANSWER, from, to, FeedbackStatus.NEW, null)));
+        assertEquals(List.of(older.getId()), ids(messageFeedbackRepository.search(
+                FeedbackType.ANSWER, from, to, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER)));
+        assertEquals(3, messageFeedbackRepository.search(FeedbackType.ANSWER, from, to, null, null).size());
+        assertEquals(List.of(translation.getId()), ids(messageFeedbackRepository.search(
+                FeedbackType.TRANSLATION, from, to, null, null)));
+    }
+
+    private MessageFeedbackEntity feedback(FeedbackType type, FeedbackStatus status, FeedbackCategory category,
+                                           LocalDateTime timestamp) {
+        var entity = new MessageFeedbackEntity();
+        entity.setUserUuid("search-it-user");
+        entity.setConversationUuid("c1");
+        entity.setMessageUuid("m1");
+        entity.setScore(-1);
+        entity.setFeedbackType(type);
+        entity.setStatus(status);
+        entity.setCategory(category);
+        entity.setTimestamp(timestamp);
+        return messageFeedbackRepository.saveAndFlush(entity);
+    }
+
+    private static List<Long> ids(List<MessageFeedbackEntity> entities) {
+        return entities.stream().map(MessageFeedbackEntity::getId).toList();
     }
 
     private HttpRequest.Builder request(String path) {

@@ -81,11 +81,11 @@ class FeedbackControllerTest {
     void translationFeedback_isRoutedByTypeParameter() throws Exception {
         mvc.perform(post("/api/conversations/feedbacks").param("type", "translation").principal(principal)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":false,"
+                        .content("{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"translationIndex\":1,\"isPositive\":false,"
                                 + "\"segment\":\"impuissance\",\"errorType\":\"TERMINOLOGY\",\"correction\":\"impotent\"}"))
                 .andExpect(status().isOk());
 
-        verify(feedbackService).sendFeedback("uuid-1", new TranslationFeedback("c1", "m1", false, "impuissance",
+        verify(feedbackService).sendFeedback("uuid-1", new TranslationFeedback("c1", "m1", 1, false, "impuissance",
                 null, null, TranslationErrorType.TERMINOLOGY, "impotent", null));
     }
 

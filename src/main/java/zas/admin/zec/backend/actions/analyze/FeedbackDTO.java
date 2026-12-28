@@ -30,6 +30,7 @@ public class FeedbackDTO {
             // passage and translation fields (null for a whole-answer feedback)
             FeedbackType feedbackType,
             String segment,
+            Integer segmentOffset, // position du passage dans sentence (départage les occurrences répétées)
             String sentence,
             TranslationErrorType errorType,
             String correction,

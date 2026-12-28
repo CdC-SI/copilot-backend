@@ -12,6 +12,15 @@
         <#if documentId??>
         <tr><td><b>Document</b></td><td>${documentId}</td></tr>
         </#if>
+        <#if segment??>
+        <tr><td><b>Passage</b></td><td style="white-space: pre-wrap;">«${segment}»</td></tr>
+        </#if>
+        <#if errorType??>
+        <tr><td><b>Type d'erreur</b></td><td>${errorType}</td></tr>
+        </#if>
+        <#if correction??>
+        <tr><td><b>Correction proposée</b></td><td>${correction}</td></tr>
+        </#if>
         <tr><td><b>Commentaire</b></td><td>${comment!"—"}</td></tr>
         <tr><td><b>Question</b></td><td>${question!"—"}</td></tr>
         <tr><td><b>Réponse</b></td><td>${answer!"—"}</td></tr>

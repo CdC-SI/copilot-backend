@@ -8,6 +8,7 @@ ALTER TABLE chat_feedback
     ALTER COLUMN comment TYPE TEXT,
     ADD COLUMN feedback_type VARCHAR(20) NOT NULL DEFAULT 'ANSWER'
         CHECK (feedback_type = ANY (ARRAY['ANSWER', 'TRANSLATION']::TEXT[])),
+    ADD COLUMN translation_index INTEGER CHECK (translation_index IS NULL OR translation_index >= 0), -- rang dans chat_history.translation_meta
     ADD COLUMN segment           TEXT,     -- passage surligné (réponse ou traduction), NULL = message entier
     ADD COLUMN segment_offset    INTEGER,  -- position du passage dans "sentence"
     ADD COLUMN sentence          TEXT,     -- phrase(s) contenant le passage

@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -52,27 +53,21 @@ class FeedbackQueryServiceTest {
     }
 
     @Test
-    void listMessages_filtersByStatusAndCategoryAndSortsNewestFirst() {
-        var older = message(1L, 1, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, T0);
+    void listMessages_delegatesTypeStatusAndCategoryFiltersToTheQuery() {
         var newer = message(2L, -1, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, T0.plusHours(1));
-        var treated = message(3L, -1, FeedbackStatus.TREATED, FeedbackCategory.WRONG_ANSWER, T0);
-        var otherCategory = message(4L, -1, FeedbackStatus.NEW, FeedbackCategory.WRONG_SOURCE, T0);
-        when(msgRepo.findByTimestampBetween(any(), any())).thenReturn(List.of(older, newer, treated, otherCategory));
+        when(msgRepo.search(eq(FeedbackType.ANSWER), any(), any(), eq(FeedbackStatus.NEW), eq(FeedbackCategory.WRONG_ANSWER)))
+                .thenReturn(List.of(newer));
 
         var result = service.listMessages("7d", false, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, FeedbackType.ANSWER);
 
-        assertThat(result).extracting(FeedbackDTO.MessageFeedback::id).containsExactly(2L, 1L);
-        assertThat(result.getFirst().sources()).isEmpty();
-        assertThat(result.getFirst().score()).isEqualTo(-1);
-        assertThat(result.getFirst().question()).isEqualTo("question-2");
-        verify(conversationService, never()).getSourcesByMessageUuid(any(), any());
+        assertThat(result).extracting(FeedbackDTO.MessageFeedback::id).containsExactly(2L);
     }
 
     @Test
     void listMessages_withDetails_enrichesWithSourcesOfTheMessage() {
         var feedback = message(1L, 1, FeedbackStatus.NEW, null, T0);
         var source = new Source(SourceType.URL, "https://example.org");
-        when(msgRepo.findByTimestampBetween(any(), any())).thenReturn(List.of(feedback));
+        when(msgRepo.search(any(), any(), any(), any(), any())).thenReturn(List.of(feedback));
         when(conversationService.getSourcesByMessageUuid("conv-1", "msg-1")).thenReturn(List.of(source));
 
         var result = service.listMessages(null, true, null, null, FeedbackType.ANSWER);
@@ -150,20 +145,19 @@ class FeedbackQueryServiceTest {
     }
 
     @Test
-    void listMessages_keepsOnlyTheRequestedType() {
-        var answer = message(1L, -1, FeedbackStatus.NEW, null, T0);
+    void listMessages_mapsTranslationFields() {
         var translation = message(2L, -1, FeedbackStatus.NEW, null, T0);
         translation.setFeedbackType(FeedbackType.TRANSLATION);
         translation.setErrorType(TranslationErrorType.OMISSION);
         translation.setSegment(" ");
-        when(msgRepo.findByTimestampBetween(any(), any())).thenReturn(List.of(answer, translation));
+        translation.setSegmentOffset(7);
+        when(msgRepo.search(eq(FeedbackType.TRANSLATION), any(), any(), isNull(), isNull())).thenReturn(List.of(translation));
 
-        assertThat(service.listMessages(null, false, null, null, FeedbackType.ANSWER))
-                .extracting(FeedbackDTO.MessageFeedback::id).containsExactly(1L);
         assertThat(service.listMessages(null, false, null, null, FeedbackType.TRANSLATION)).singleElement().satisfies(m -> {
             assertThat(m.feedbackType()).isEqualTo(FeedbackType.TRANSLATION);
             assertThat(m.errorType()).isEqualTo(TranslationErrorType.OMISSION);
             assertThat(m.segment()).isEqualTo(" ");
+            assertThat(m.segmentOffset()).isEqualTo(7);
         });
     }
 
