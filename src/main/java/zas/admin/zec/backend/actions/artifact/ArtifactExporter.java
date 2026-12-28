@@ -112,6 +112,11 @@ public class ArtifactExporter {
         };
     }
 
+    /** Fragment HTML du Markdown (HTML brut échappé, URL dangereuses neutralisées), corps des mails (F25b). */
+    public static String toHtml(String markdown) {
+        return HTML.render(PARSER.parse(markdown));
+    }
+
     private static String xmlSafe(String text) {
         return XML_INVALID.matcher(text).replaceAll(" ");
     }

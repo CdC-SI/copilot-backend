@@ -18,20 +18,31 @@ import java.util.List;
  *                                   heartbeat ({@link ConversationStreamProperties#heartbeatInterval()}).
  * @param conversationGrantableTools tools soumis à approbation que l'utilisateur peut autoriser pour toute une
  *                                   conversation (F9a) ; jamais un tool qui agit (écriture, envoi)
+ * @param editableTools              tools dont chaque appel est soumis à approbation, l'utilisateur pouvant modifier
+ *                                   les arguments avant d'approuver (F25b, brouillon de mail) ; jamais autorisables
+ *                                   pour la conversation
+ * @param editableTimeout            délai d'attente de la décision pour ces tools ({@code timeout} si absent)
  */
 @Validated
 @ConfigurationProperties(prefix = "zia.tools.approval")
 public record ToolApprovalProperties(List<String> requiredTools, @NotNull Duration timeout,
-                                     List<String> conversationGrantableTools) {
+                                     List<String> conversationGrantableTools, List<String> editableTools,
+                                     Duration editableTimeout) {
 
     @ConstructorBinding
     public ToolApprovalProperties {
         requiredTools = names(requiredTools);
         conversationGrantableTools = names(conversationGrantableTools);
+        editableTools = names(editableTools);
+        editableTimeout = editableTimeout == null ? timeout : editableTimeout;
     }
 
     public ToolApprovalProperties(List<String> requiredTools, Duration timeout) {
         this(requiredTools, timeout, List.of());
+    }
+
+    public ToolApprovalProperties(List<String> requiredTools, Duration timeout, List<String> conversationGrantableTools) {
+        this(requiredTools, timeout, conversationGrantableTools, List.of(), null);
     }
 
     private static List<String> names(List<String> names) {

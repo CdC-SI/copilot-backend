@@ -8,12 +8,15 @@ import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionSystemException;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
+import zas.admin.zec.backend.tools.ToolApprovalService.Approval;
 import zas.admin.zec.backend.tools.ToolApprovalService.Decision;
 import zas.admin.zec.backend.tools.ToolApprovalService.DecisionOutcome;
 import zas.admin.zec.backend.tools.ToolApprovalService.Verdict;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -302,5 +305,60 @@ class ToolApprovalServiceTest {
                 approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE_FOR_CONVERSATION));
 
         assertEquals(Decision.APPROVED, waiting.get(5, TimeUnit.SECONDS));
+    }
+
+    private static final String MAIL = "send_email";
+
+    private ToolApprovalService editingService() {
+        return new ToolApprovalService(new ToolApprovalProperties(List.of(ATTACHMENT), Duration.ofSeconds(5),
+                List.of(MAIL), List.of(" " + MAIL + " "), Duration.ofMinutes(5)), grants);
+    }
+
+    @Test
+    void editableToolAlwaysRequiresApprovalWithItsOwnTimeoutAndCannotBeGranted() {
+        var approvals = editingService();
+        var before = Instant.now();
+
+        assertTrue(approvals.requiresApproval(MAIL));
+        assertTrue(approvals.isEditable(MAIL));
+        assertFalse(approvals.isEditable(ATTACHMENT));
+        assertFalse(approvals.canBeGrantedForConversation(MAIL), "jamais autorisable pour la conversation");
+        var mail = approvals.open("u1", "c1", MAIL);
+        assertTrue(mail.editable());
+        assertFalse(mail.conversationGrantAllowed());
+        assertTrue(mail.expiresAt().isAfter(before.plus(Duration.ofMinutes(4))), mail.expiresAt().toString());
+        var attachment = approvals.open("u1", "c1", ATTACHMENT);
+        assertFalse(attachment.editable());
+        assertTrue(attachment.expiresAt().isBefore(before.plus(Duration.ofMinutes(1))));
+    }
+
+    @Test
+    void editedArgumentsAreReturnedWithTheApproval() {
+        var approvals = editingService();
+        var request = approvals.open("u1", "c1", MAIL);
+
+        assertEquals(DecisionOutcome.RECORDED, approvals.decide("u1", "c1", request.approvalId(), Verdict.APPROVE,
+                Map.of("subject", "Objet corrigé")));
+
+        assertEquals(new Approval(Decision.APPROVED, "{\"subject\":\"Objet corrigé\"}"),
+                approvals.awaitApproval(request.approvalId()));
+    }
+
+    @Test
+    void editedArgumentsAreRefusedWithoutApprovingOrForANonEditableTool() {
+        var approvals = editingService();
+        var mail = approvals.open("u1", "c1", MAIL);
+        var attachment = approvals.open("u1", "c1", ATTACHMENT);
+
+        assertEquals(DecisionOutcome.NOT_EDITABLE, approvals.decide("u1", "c1", mail.approvalId(), Verdict.REJECT,
+                Map.of("subject", "x")));
+        assertEquals(DecisionOutcome.NOT_EDITABLE, approvals.decide("u1", "c1", attachment.approvalId(),
+                Verdict.APPROVE, Map.of("attachmentId", 3)));
+        assertEquals(DecisionOutcome.UNKNOWN, approvals.decide("u2", "c1", mail.approvalId(), Verdict.APPROVE,
+                Map.of("subject", "x")), "demande d'un autre utilisateur");
+
+        assertEquals(DecisionOutcome.RECORDED, approvals.decide("u1", "c1", mail.approvalId(), Verdict.APPROVE));
+        assertEquals(new Approval(Decision.APPROVED, null), approvals.awaitApproval(mail.approvalId()),
+                "arguments du LLM inchangés");
     }
 }

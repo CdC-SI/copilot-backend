@@ -150,11 +150,12 @@ public class ConversationController {
     }
 
     /**
-     * T1 : décision de l'utilisateur sur un appel de tool annoncé par l'événement {@code approval_required}.
+     * T1 : décision de l'utilisateur sur un appel de tool annoncé par l'événement {@code approval_required}, avec les
+     * arguments modifiés par l'utilisateur pour un tool modifiable (F25b).
      *
-     * @return 204 si la décision est prise en compte, 400 si la décision est absente ou si le tool ne peut pas être
-     * autorisé pour la conversation, 404 si la demande est inconnue, déjà tranchée (expirée, annulée) ou d'un autre
-     * utilisateur
+     * @return 204 si la décision est prise en compte, 400 si la décision est absente, si le tool ne peut pas être
+     * autorisé pour la conversation ou si des arguments sont fournis pour un tool non modifiable ou sans approuver,
+     * 404 si la demande est inconnue, déjà tranchée (expirée, annulée) ou d'un autre utilisateur
      */
     @PostMapping("/{conversationId}/approvals/{approvalId}")
     public ResponseEntity<Void> decideToolApproval(@PathVariable String conversationId, @PathVariable String approvalId,
@@ -165,9 +166,9 @@ public class ConversationController {
         }
         var userUuid = userService.getUuid(authentication.getName());
         return switch (conversationService.decideToolApproval(userUuid, conversationId, approvalId,
-                decision.decision().verdict())) {
+                decision.decision().verdict(), decision.arguments())) {
             case RECORDED -> ResponseEntity.noContent().build();
-            case NOT_GRANTABLE -> ResponseEntity.badRequest().build();
+            case NOT_GRANTABLE, NOT_EDITABLE -> ResponseEntity.badRequest().build();
             case UNKNOWN -> ResponseEntity.notFound().build();
         };
     }

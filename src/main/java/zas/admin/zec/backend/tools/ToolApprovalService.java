@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
+import tools.jackson.databind.json.JsonMapper;
 import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
 import zas.admin.zec.backend.persistence.repository.ToolApprovalGrantRepository;
 
@@ -20,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Approbation humaine des appels de tools (T1). Pour un tool listé dans {@code zia.tools.approval.required-tools},
@@ -30,6 +32,10 @@ import java.util.stream.Collectors;
  * <p>F9a : un tool listé dans {@code zia.tools.approval.conversation-grantable-tools} peut être autorisé pour toute la
  * conversation ({@link Verdict#APPROVE_FOR_CONVERSATION}) ; l'autorisation est persistée et ses appels suivants dans la
  * conversation ne sont plus soumis à approbation, jusqu'à la suppression de la conversation ({@link #revokeAll}).</p>
+ *
+ * <p>F25b : un tool listé dans {@code zia.tools.approval.editable-tools} est toujours soumis à approbation, avec son
+ * propre délai ; l'utilisateur peut modifier ses arguments en l'approuvant ({@link #decide(String, String, String,
+ * Verdict, Map)}), l'appel est alors exécuté avec les arguments modifiés ({@link #awaitApproval}).</p>
  *
  * <p>L'attente bloque le thread d'exécution du tool : Spring AI exécute les tools d'un flux sur
  * {@code Schedulers.boundedElastic()}.</p>
@@ -49,26 +55,41 @@ public class ToolApprovalService {
         /** Demande inconnue, déjà tranchée (expirée, annulée) ou d'un autre utilisateur. */
         UNKNOWN,
         /** {@link Verdict#APPROVE_FOR_CONVERSATION} pour un tool qui ne peut pas être autorisé pour la conversation. */
-        NOT_GRANTABLE
+        NOT_GRANTABLE,
+        /** Arguments modifiés pour un tool non modifiable ou avec un verdict autre que {@link Verdict#APPROVE}. */
+        NOT_EDITABLE
     }
 
     /**
      * Demande en attente, telle qu'annoncée au frontend.
      *
      * @param conversationGrantAllowed le tool peut être autorisé pour toute la conversation
+     * @param editable                 l'utilisateur peut modifier les arguments de l'appel en l'approuvant (F25b)
      */
-    public record PendingApproval(String approvalId, Instant expiresAt, boolean conversationGrantAllowed) {}
+    public record PendingApproval(String approvalId, Instant expiresAt, boolean conversationGrantAllowed,
+                                  boolean editable) {}
+
+    /**
+     * Issue d'une demande.
+     *
+     * @param arguments arguments modifiés par l'utilisateur (JSON) ; {@code null} : arguments du LLM inchangés
+     */
+    public record Approval(Decision decision, String arguments) {}
 
     private record Pending(String userId, String conversationId, String tool, Instant expiresAt,
-                           CompletableFuture<Decision> decision) {
+                           CompletableFuture<Approval> decision) {
         boolean belongsTo(String userId, String conversationId) {
             return Objects.equals(this.userId, userId) && Objects.equals(this.conversationId, conversationId);
         }
     }
 
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
     private final Set<String> requiredTools;
     private final Set<String> conversationGrantableTools;
+    private final Set<String> editableTools;
     private final Duration timeout;
+    private final Duration editableTimeout;
     private final ToolApprovalGrantRepository grants;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
 
@@ -79,20 +100,30 @@ public class ToolApprovalService {
 
     @Autowired
     public ToolApprovalService(ToolApprovalProperties properties, ToolApprovalGrantRepository grants) {
-        this.requiredTools = Set.copyOf(properties.requiredTools());
+        this.editableTools = Set.copyOf(properties.editableTools());
+        this.requiredTools = Stream.concat(properties.requiredTools().stream(), editableTools.stream())
+                .collect(Collectors.toUnmodifiableSet());
         this.grants = grants;
         this.conversationGrantableTools = grants == null ? Set.of()
-                : properties.conversationGrantableTools().stream().filter(requiredTools::contains)
+                : properties.conversationGrantableTools().stream()
+                .filter(tool -> requiredTools.contains(tool) && !editableTools.contains(tool))
                 .collect(Collectors.toUnmodifiableSet());
         this.timeout = properties.timeout();
+        this.editableTimeout = properties.editableTimeout();
         if (!requiredTools.isEmpty()) {
-            log.info("Approbation requise pour les tools {} (délai {}), autorisables pour une conversation : {}",
-                    requiredTools, timeout, conversationGrantableTools);
+            log.info("Approbation requise pour les tools {} (délai {}), autorisables pour une conversation : {}, "
+                    + "modifiables : {} (délai {})", requiredTools, timeout, conversationGrantableTools, editableTools,
+                    editableTimeout);
         }
     }
 
     public boolean requiresApproval(String tool) {
         return requiredTools.contains(tool);
+    }
+
+    /** L'utilisateur peut modifier les arguments d'un appel du tool en l'approuvant (F25b). */
+    public boolean isEditable(String tool) {
+        return tool != null && editableTools.contains(tool);
     }
 
     /**
@@ -125,23 +156,32 @@ public class ToolApprovalService {
         return open(userId, conversationId, null);
     }
 
-    /** Ouvre une demande d'approbation pour un appel du tool ; la décision est attendue par {@link #await}. */
+    /**
+     * Ouvre une demande d'approbation pour un appel du tool ; la décision est attendue par {@link #awaitApproval}. Un
+     * tool modifiable a son propre délai.
+     */
     public PendingApproval open(String userId, String conversationId, String tool) {
         String approvalId = UUID.randomUUID().toString();
-        Instant expiresAt = Instant.now().plus(timeout);
+        boolean editable = isEditable(tool);
+        Instant expiresAt = Instant.now().plus(editable ? editableTimeout : timeout);
         pending.put(approvalId, new Pending(userId, conversationId, tool, expiresAt, new CompletableFuture<>()));
         return new PendingApproval(approvalId, expiresAt,
-                userId != null && conversationId != null && canBeGrantedForConversation(tool));
+                userId != null && conversationId != null && canBeGrantedForConversation(tool), editable);
+    }
+
+    /** Décision seule : voir {@link #awaitApproval}. */
+    public Decision await(String approvalId) {
+        return awaitApproval(approvalId).decision();
     }
 
     /**
-     * Attend la décision (bloquant), au plus le délai configuré. Le premier verdict l'emporte : une décision arrivée
+     * Attend la décision (bloquant), au plus le délai de la demande. Le premier verdict l'emporte : une décision arrivée
      * après l'expiration est ignorée. La demande est retirée dans tous les cas.
      */
-    public Decision await(String approvalId) {
+    public Approval awaitApproval(String approvalId) {
         Pending request = pending.get(approvalId);
         if (request == null) {
-            return Decision.CANCELLED;
+            return new Approval(Decision.CANCELLED, null);
         }
         try {
             long remainingMillis = Duration.between(Instant.now(), request.expiresAt()).toMillis();
@@ -158,7 +198,7 @@ public class ToolApprovalService {
             complete(request, Decision.CANCELLED);
             return request.decision().join();
         } catch (ExecutionException e) {
-            return Decision.CANCELLED;
+            return new Approval(Decision.CANCELLED, null);
         } finally {
             pending.remove(approvalId);
         }
@@ -182,6 +222,18 @@ public class ToolApprovalService {
      * l'expiration et l'annulation : une autorisation n'est enregistrée que pour un verdict accepté.
      */
     public DecisionOutcome decide(String userId, String conversationId, String approvalId, Verdict verdict) {
+        return decide(userId, conversationId, approvalId, verdict, null);
+    }
+
+    /**
+     * Enregistre le verdict de l'utilisateur, avec les arguments qu'il a modifiés (F25b) : acceptés seulement pour
+     * approuver ({@link Verdict#APPROVE}) l'appel d'un tool modifiable, ils remplacent alors ceux du LLM.
+     *
+     * @param arguments arguments modifiés ; {@code null} : arguments du LLM inchangés
+     * @see #decide(String, String, String, Verdict)
+     */
+    public DecisionOutcome decide(String userId, String conversationId, String approvalId, Verdict verdict,
+                                  Map<String, Object> arguments) {
         Pending request = pending.get(approvalId);
         if (request == null || !request.belongsTo(userId, conversationId)) {
             return DecisionOutcome.UNKNOWN;
@@ -190,9 +242,13 @@ public class ToolApprovalService {
                 && (userId == null || conversationId == null || !canBeGrantedForConversation(request.tool()))) {
             return DecisionOutcome.NOT_GRANTABLE;
         }
+        if (arguments != null && (verdict != Verdict.APPROVE || !isEditable(request.tool()))) {
+            return DecisionOutcome.NOT_EDITABLE;
+        }
+        String editedArguments = arguments == null ? null : JSON.writeValueAsString(arguments);
         synchronized (request) {
             if (Instant.now().compareTo(request.expiresAt()) >= 0) {
-                request.decision().complete(Decision.EXPIRED);
+                request.decision().complete(new Approval(Decision.EXPIRED, null));
                 return DecisionOutcome.UNKNOWN;
             }
             if (request.decision().isDone()) {
@@ -201,8 +257,9 @@ public class ToolApprovalService {
             if (verdict == Verdict.APPROVE_FOR_CONVERSATION) {
                 grant(userId, conversationId, request.tool());
             }
-            return request.decision().complete(verdict == Verdict.REJECT ? Decision.REJECTED : Decision.APPROVED)
-                    ? DecisionOutcome.RECORDED : DecisionOutcome.UNKNOWN;
+            var approval = verdict == Verdict.REJECT ? new Approval(Decision.REJECTED, null)
+                    : new Approval(Decision.APPROVED, editedArguments);
+            return request.decision().complete(approval) ? DecisionOutcome.RECORDED : DecisionOutcome.UNKNOWN;
         }
     }
 
@@ -237,7 +294,7 @@ public class ToolApprovalService {
     /** Transition sous le verrou de la demande : attend la fin d'un verdict en cours d'enregistrement ({@link #decide}). */
     private static void complete(Pending request, Decision decision) {
         synchronized (request) {
-            request.decision().complete(decision);
+            request.decision().complete(new Approval(decision, null));
         }
     }
 }

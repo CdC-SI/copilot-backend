@@ -19,6 +19,8 @@ public enum PromptId {
     INSURED_DOCUMENT_READING_RULES("insured-document-reading-rules"),
     /** Règles des tools de traduction ({@code TranslationTool}), ajoutées au prompt système s'ils sont offerts (F7). */
     TRANSLATION_RULES("translation-rules"),
+    /** Règles du tool d'envoi de mails ({@code MailTool}), ajoutées au prompt système s'il est offert (F25b). */
+    MAIL_RULES("mail-rules"),
     /** Consigne de recherche obligatoire lorsque l'utilisateur a choisi le workspace. */
     FORCED_RETRIEVAL_DIRECTIVE("forced-retrieval-directive", "workspace"),
     /** Classification de la question parmi les workspaces ({@code RAGTool}). */

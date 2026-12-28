@@ -46,7 +46,7 @@ import java.util.UUID;
 public class ArtifactController {
 
     private static final String PPTX = "pptx";
-    private static final String PPTX_MEDIA_TYPE =
+    public static final String PPTX_MEDIA_TYPE =
             "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
     private final UserService userService;
@@ -150,8 +150,11 @@ public class ArtifactController {
                 .body(renderer.png(artifact, number));
     }
 
-    /** Nom de fichier tiré du titre : caractères interdits sous Windows remplacés, 100 caractères au plus. */
-    static String filename(String title) {
+    /**
+     * Nom de fichier tiré du titre : caractères interdits sous Windows remplacés, 100 caractères au plus. Sert aussi
+     * aux pièces jointes des mails (F25b).
+     */
+    public static String filename(String title) {
         var name = title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").strip();
         name = name.length() > 100 ? name.substring(0, 100).strip() : name;
         return name.isEmpty() ? "document" : name;

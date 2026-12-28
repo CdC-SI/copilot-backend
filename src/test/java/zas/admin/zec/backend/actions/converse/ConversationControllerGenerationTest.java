@@ -22,6 +22,8 @@ import zas.admin.zec.backend.tools.ToolApprovalService.DecisionOutcome;
 import zas.admin.zec.backend.tools.ToolApprovalService.Verdict;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -79,7 +81,7 @@ class ConversationControllerGenerationTest {
     @Test
     @DisplayName("T1 : approbation d'un appel de tool : 204")
     void approval_approved() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE))
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE, null))
                 .thenReturn(DecisionOutcome.RECORDED);
 
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
@@ -90,7 +92,7 @@ class ConversationControllerGenerationTest {
     @Test
     @DisplayName("T1 : refus d'un appel de tool : 204")
     void approval_rejected() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.REJECT))
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.REJECT, null))
                 .thenReturn(DecisionOutcome.RECORDED);
 
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
@@ -101,7 +103,7 @@ class ConversationControllerGenerationTest {
     @Test
     @DisplayName("F9a : autorisation pour la conversation : 204")
     void approval_approvedForTheConversation() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE_FOR_CONVERSATION))
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE_FOR_CONVERSATION, null))
                 .thenReturn(DecisionOutcome.RECORDED);
 
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
@@ -112,7 +114,7 @@ class ConversationControllerGenerationTest {
     @Test
     @DisplayName("F9a : autorisation pour la conversation d'un tool qui ne s'y prête pas : 400")
     void approval_notGrantableForTheConversation() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE_FOR_CONVERSATION))
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE_FOR_CONVERSATION, null))
                 .thenReturn(DecisionOutcome.NOT_GRANTABLE);
 
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
@@ -121,9 +123,35 @@ class ConversationControllerGenerationTest {
     }
 
     @Test
+    @DisplayName("F25b : approbation avec les arguments modifiés par l'utilisateur : 204")
+    void approval_approvedWithEditedArguments() throws Exception {
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE,
+                Map.of("subject", "Objet corrigé", "to", List.of("anne.dupont@zas.admin.ch"))))
+                .thenReturn(DecisionOutcome.RECORDED);
+
+        mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"decision":"APPROVE","arguments":{"subject":"Objet corrigé",\
+                                "to":["anne.dupont@zas.admin.ch"]}}"""))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    @DisplayName("F25b : arguments modifiés refusés (tool non modifiable ou refus) : 400")
+    void approval_notEditable() throws Exception {
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.REJECT, Map.of("subject", "x")))
+                .thenReturn(DecisionOutcome.NOT_EDITABLE);
+
+        mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"REJECT\",\"arguments\":{\"subject\":\"x\"}}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("T1 : demande inconnue, tranchée ou d'un autre utilisateur : 404")
     void approval_unknown() throws Exception {
-        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE))
+        when(conversationService.decideToolApproval(USER, "conv", "appr-1", Verdict.APPROVE, null))
                 .thenReturn(DecisionOutcome.UNKNOWN);
         mockMvc.perform(post("/api/conversations/conv/approvals/appr-1").principal(authentication)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))

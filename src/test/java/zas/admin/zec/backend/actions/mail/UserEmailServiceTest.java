@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.util.unit.DataSize;
 import zas.admin.zec.backend.actions.mail.UserEmailService.EmailStatus;
 import zas.admin.zec.backend.config.properties.ZiaMailProperties;
 import zas.admin.zec.backend.persistence.entity.EmailVerificationEntity;
@@ -60,7 +61,8 @@ class UserEmailServiceTest {
 
     private UserEmailService service(boolean enabled) {
         var properties = new ZiaMailProperties(enabled, "no-reply-zia@zas.admin.ch", List.of(" ZAS.admin.ch ", ""),
-                new ZiaMailProperties.Verification(Duration.ofMinutes(15), 3, Duration.ofSeconds(60)));
+                new ZiaMailProperties.Verification(Duration.ofMinutes(15), 3, Duration.ofSeconds(60)), 20,
+                DataSize.ofMegabytes(10), true);
         return new UserEmailService(users, verifications, mailSender, properties, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

@@ -366,7 +366,7 @@ class ConversationServiceStreamTest {
         when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.just(
                 new ToolCallToken("1", "get_attachment_content", Map.of("attachmentId", 3)),
                 new ApprovalRequiredToken("1", "appr-1", "get_attachment_content", Map.of("attachmentId", 3), expiresAt,
-                        true),
+                        true, false),
                 new ToolResultToken("1", "get_attachment_content", "rejected", 0, 0),
                 text("Réponse")));
 
@@ -376,12 +376,12 @@ class ConversationServiceStreamTest {
         assertEquals(new ChatStreamEvent.ToolCall("1", "get_attachment_content", Map.of("attachmentId", 3)),
                 output.get(1).data());
         assertEquals(new ChatStreamEvent.ApprovalRequired("1", "appr-1", "get_attachment_content",
-                Map.of("attachmentId", 3), "2026-01-01T10:00:00Z", true), output.get(2).data());
+                Map.of("attachmentId", 3), "2026-01-01T10:00:00Z", true, false), output.get(2).data());
         assertEquals(new ChatStreamEvent.ToolResult("1", "get_attachment_content", "rejected", 0, 0),
                 output.get(3).data());
         assertEquals("""
                 {"id":"1","approvalId":"appr-1","name":"get_attachment_content","arguments":{"attachmentId":3},\
-                "expiresAt":"2026-01-01T10:00:00Z","conversationGrantAllowed":true}""",
+                "expiresAt":"2026-01-01T10:00:00Z","conversationGrantAllowed":true,"editable":false}""",
                 ConversationController.toServerSentEvent(new GenerationRegistry.Event(2, output.get(2))).data());
     }
 
@@ -400,7 +400,7 @@ class ConversationServiceStreamTest {
 
             assertEquals(ToolApprovalService.Decision.CANCELLED, approvals.await(pending.approvalId()));
             assertEquals(ToolApprovalService.DecisionOutcome.RECORDED, service.decideToolApproval(USER, "other",
-                    otherConversation.approvalId(), ToolApprovalService.Verdict.APPROVE));
+                    otherConversation.approvalId(), ToolApprovalService.Verdict.APPROVE, null));
         } finally {
             subscription.dispose();
         }

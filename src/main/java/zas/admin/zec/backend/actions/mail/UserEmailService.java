@@ -211,8 +211,11 @@ public class UserEmailService {
     /**
      * Adresse normalisée (minuscules) : une seule boîte, sans nom affiché ni forme {@code <…>}, de 320 caractères au
      * plus et dans un domaine autorisé. Le domaine est contrôlé sur la boîte analysée, qui est aussi celle utilisée.
+     * Sert aussi aux destinataires des mails envoyés depuis le chat (F25b).
+     *
+     * @throws UserEmailException {@code EMAIL_INVALID} ou {@code EMAIL_DOMAIN_NOT_ALLOWED} (message de l'exception)
      */
-    private String address(String rawEmail) {
+    public String address(String rawEmail) {
         var email = rawEmail == null ? "" : rawEmail.strip().toLowerCase(Locale.ROOT);
         if (email.isEmpty() || email.length() > MAX_EMAIL_LENGTH) {
             throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");

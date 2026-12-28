@@ -371,12 +371,13 @@ public class ConversationService {
      * T1 : décision de l'utilisateur sur un appel de tool soumis à approbation. Hors transaction : aucune connexion
      * n'est retenue pendant que l'autorisation pour la conversation (F9a) est validée dans sa propre transaction.
      *
-     * @see ToolApprovalService#decide(String, String, String, ToolApprovalService.Verdict)
+     * @see ToolApprovalService#decide(String, String, String, ToolApprovalService.Verdict, Map)
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ToolApprovalService.DecisionOutcome decideToolApproval(String userId, String conversationId,
-                                                                  String approvalId, ToolApprovalService.Verdict verdict) {
-        return toolApprovalService.decide(userId, conversationId, approvalId, verdict);
+                                                                  String approvalId, ToolApprovalService.Verdict verdict,
+                                                                  Map<String, Object> arguments) {
+        return toolApprovalService.decide(userId, conversationId, approvalId, verdict, arguments);
     }
 
     /**
