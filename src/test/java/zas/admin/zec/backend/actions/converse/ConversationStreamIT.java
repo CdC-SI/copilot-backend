@@ -3,23 +3,32 @@ package zas.admin.zec.backend.actions.converse;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.jsonwebtoken.Jwts;
+import jakarta.mail.Message;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import zas.admin.zec.backend.LocalConfig;
 import zas.admin.zec.backend.rag.ChatStatus;
+import zas.admin.zec.backend.tools.MailTool;
 import zas.admin.zec.backend.tools.RAGTool;
 import zas.admin.zec.backend.tools.mcp.FakeMcpServer;
 
@@ -44,6 +53,10 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Contrat SSE de bout en bout (B7d) : application complète (sécurité Blue, PostgreSQL migré par Flyway), LLM
@@ -99,6 +112,12 @@ class ConversationStreamIT {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @MockitoBean
+    private JavaMailSender mailSender;
+
     private final HttpClient http = HttpClient.newHttpClient();
     private final String blueToken = blueToken();
 
@@ -112,6 +131,7 @@ class ConversationStreamIT {
         registry.add("rag.zia-rag.base-url", ZIA_RAG::baseUrl);
         registry.add("zia.mcp.enabled", () -> "true");
         registry.add("zia.mcp.base-url", ZIA_MCP::baseUrl);
+        registry.add("zia.mail.enabled", () -> "true");
     }
 
     @BeforeEach
@@ -123,6 +143,18 @@ class ConversationStreamIT {
     @AfterEach
     void releaseStubs() {
         LLM.releaseAll();
+        setUserEmail(null);
+    }
+
+    /** Adresse validée (F25a) : send_email est proposé à l'agent. */
+    private void verifyUserEmail() {
+        setUserEmail("test.test@zas.admin.ch");
+    }
+
+    /** Écriture validée explicitement : le pool est en {@code auto-commit: false}. */
+    private void setUserEmail(String email) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                jdbcTemplate.update("update users set email = ? where uuid = ?", email, USER_UUID));
     }
 
     @AfterAll
@@ -349,6 +381,100 @@ class ConversationStreamIT {
         assertTrue(currentQuestion.endsWith("Est-ce pareil pour les femmes ?"), currentQuestion);
     }
 
+    /**
+     * F25b : send_email proposé une fois l'adresse validée ; la demande d'approbation porte le brouillon complet,
+     * modifiable. Le mail envoyé, l'appel annoncé (second tool_call de même id) et journalisé portent les arguments
+     * modifiés par l'utilisateur, signalés à l'agent avec le résultat.
+     */
+    @Test
+    void editedMailApprovalSendsTheUserDraftAndTellsTheAgent() throws Exception {
+        verifyUserEmail();
+        when(mailSender.createMimeMessage()).thenAnswer(invocation -> new MimeMessage((Session) null));
+        LLM.script(out -> out.toolCall("call-1", MailTool.NAME,
+                "{\"to\":[\"anne.muster@zas.admin.ch\"],\"subject\":\"Rente\",\"body\":\"Bonjour Anne\"}")
+                .finish("tool_calls"));
+        LLM.script(out -> out.text("Le mail est envoyé.").text("\n<turn_meta status=\"answer\" used=\"\"/>")
+                .finish("stop"));
+
+        var stream = ask("Envoie un mail à Anne Muster au sujet de sa rente.", null);
+        var start = stream.next(ChatStreamEvent.START).data();
+        String conversationId = start.path("conversationId").asText();
+        String messageId = start.path("messageId").asText();
+        var call = stream.next(ChatStreamEvent.TOOL_CALL).data();
+        var approval = stream.next(ChatStreamEvent.APPROVAL_REQUIRED).data();
+        assertEquals(MailTool.NAME, approval.path("name").asText());
+        assertTrue(approval.path("editable").asBoolean(), approval.toString());
+        assertFalse(approval.path("conversationGrantAllowed").asBoolean(), approval.toString());
+        assertEquals("Bonjour Anne", approval.path("arguments").path("body").asText());
+        String edited = """
+                {"to":["anne.muster@zas.admin.ch"],"cc":["paul.muster@zas.admin.ch"],\
+                "subject":"Rente de vieillesse","body":"Bonjour Anne,\\n\\nVoici les informations."}""";
+        assertEquals(204, decideWith(conversationId, approval.path("approvalId").asText(),
+                "{\"decision\":\"APPROVE\",\"arguments\":" + edited + "}"));
+        var events = stream.readAll();
+        var names = events.stream().map(SseEvent::name).toList();
+
+        assertEquals(ChatStreamEvent.DONE, names.getLast(), names.toString());
+        var announced = events.get(names.indexOf(ChatStreamEvent.TOOL_CALL)).data();
+        assertEquals(call.path("id").asText(), announced.path("id").asText());
+        assertEquals("Rente de vieillesse", announced.path("arguments").path("subject").asText());
+        assertEquals("ok", events.get(names.indexOf(ChatStreamEvent.TOOL_RESULT)).data().path("status").asText());
+
+        var sent = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailSender).send(sent.capture());
+        assertEquals("Rente de vieillesse", sent.getValue().getSubject());
+        assertEquals("test.test@zas.admin.ch", sent.getValue().getFrom()[0].toString());
+        assertEquals("anne.muster@zas.admin.ch", sent.getValue().getRecipients(Message.RecipientType.TO)[0].toString());
+        assertEquals("paul.muster@zas.admin.ch", sent.getValue().getRecipients(Message.RecipientType.CC)[0].toString());
+
+        String toolMessage = messages(LLM.streamRequests.get(1)).stream()
+                .filter(m -> "tool".equals(m.path("role").asText()))
+                .map(m -> m.path("content").asText())
+                .findFirst().orElseThrow();
+        assertTrue(toolMessage.contains("<user_edited_arguments>") && toolMessage.contains("Rente de vieillesse"),
+                toolMessage);
+        var savedCall = savedMessage(messageId).toolCalls().get(0);
+        assertEquals("ok", savedCall.path("status").asText());
+        assertEquals("Rente de vieillesse", savedCall.path("arguments").path("subject").asText());
+        var log = jdbcTemplate.queryForMap("select subject, status from mail_log where conversation_id = ?",
+                conversationId);
+        assertEquals("Rente de vieillesse", log.get("subject"));
+        assertEquals("SENT", log.get("status"));
+    }
+
+    /** F25b : un brouillon refusé, ou abandonné par un Stop pendant sa relecture, n'est jamais envoyé. */
+    @Test
+    void rejectedOrStoppedMailApprovalSendsNothing() throws Exception {
+        verifyUserEmail();
+        String draft = "{\"to\":[\"anne.muster@zas.admin.ch\"],\"subject\":\"Rente\",\"body\":\"Bonjour Anne\"}";
+        LLM.script(out -> out.toolCall("call-1", MailTool.NAME, draft).finish("tool_calls"));
+        LLM.script(out -> out.text("Le mail n'a pas été envoyé.").text("\n<turn_meta status=\"answer\" used=\"\"/>")
+                .finish("stop"));
+
+        var stream = ask("Envoie un mail à Anne Muster au sujet de sa rente.", null);
+        String conversationId = stream.next(ChatStreamEvent.START).data().path("conversationId").asText();
+        String approvalId = stream.next(ChatStreamEvent.APPROVAL_REQUIRED).data().path("approvalId").asText();
+        // Des arguments ne sont acceptés qu'avec une approbation.
+        assertEquals(400, decideWith(conversationId, approvalId,
+                "{\"decision\":\"REJECT\",\"arguments\":" + draft + "}"));
+        assertEquals(204, decide(conversationId, approvalId, "REJECT"));
+        var events = stream.readAll();
+        var names = events.stream().map(SseEvent::name).toList();
+        assertEquals("rejected", events.get(names.indexOf(ChatStreamEvent.TOOL_RESULT)).data().path("status").asText());
+
+        LLM.script(out -> out.toolCall("call-2", MailTool.NAME, draft).finish("tool_calls"));
+        var second = ask("Envoie-le quand même.", conversationId);
+        String messageId = second.next(ChatStreamEvent.START).data().path("messageId").asText();
+        second.next(ChatStreamEvent.APPROVAL_REQUIRED);
+        assertEquals(202, stop(conversationId, messageId));
+        assertTrue(second.next(ChatStreamEvent.DONE).data().path("interrupted").asBoolean());
+        second.readAll();
+
+        verify(mailSender, never()).send(any(MimeMessage.class));
+        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from mail_log where conversation_id = ?",
+                Integer.class, conversationId));
+    }
+
     @Test
     void stopEndsTheStreamWithAnInterruptedDoneAndPersistsThePartialAnswer() throws Exception {
         var release = new CountDownLatch(1);
@@ -523,9 +649,13 @@ class ConversationStreamIT {
     }
 
     private int decide(String conversationId, String approvalId, String decision) throws Exception {
+        return decideWith(conversationId, approvalId, "{\"decision\":\"" + decision + "\"}");
+    }
+
+    private int decideWith(String conversationId, String approvalId, String body) throws Exception {
         return http.send(request("/api/conversations/" + conversationId + "/approvals/" + approvalId)
                         .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString("{\"decision\":\"" + decision + "\"}")).build(),
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
                 HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
