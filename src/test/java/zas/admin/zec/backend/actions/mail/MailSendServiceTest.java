@@ -12,6 +12,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.unit.DataSize;
 import zas.admin.zec.backend.actions.mail.MailSendService.Attachment;
 import zas.admin.zec.backend.actions.mail.MailSendService.OutgoingMail;
@@ -34,7 +35,8 @@ import static org.mockito.Mockito.when;
 class MailSendServiceTest {
 
     private static final String USER_ADDRESS = "anne.dupont@zas.admin.ch";
-    private static final String BODY = "Bonjour,\n\n**Rapport** joint. <script>alert(1)</script>";
+    private static final String BODY = "Bonjour,\n\n**Rapport** joint. <script>alert(1)</script> "
+            + "![logo *AVS*](https://tiers.example/pixel.png?c=secret)";
     private static final OutgoingMail MAIL = new OutgoingMail(USER_ADDRESS, List.of("paul.martin@zas.admin.ch"),
             List.of("eva.rossi@zas.admin.ch"), "Rapport mensuel", BODY,
             List.of(new Attachment("rapport.pdf", "application/pdf", new byte[]{1, 2, 3})));
@@ -88,8 +90,8 @@ class MailSendServiceTest {
         assertThat(parts).hasSize(3);
         assertThat(parts.get(0).getContent()).isEqualTo(BODY);
         assertThat((String) parts.get(1).getContent())
-                .contains("<strong>Rapport</strong>", "&lt;script&gt;")
-                .doesNotContain("<script>");
+                .contains("<strong>Rapport</strong>", "&lt;script&gt;", "logo AVS")
+                .doesNotContain("<script>", "<img", "tiers.example");
         assertThat(parts.get(2).getFileName()).isEqualTo("rapport.pdf");
 
         var entry = journal();
@@ -127,8 +129,10 @@ class MailSendServiceTest {
 
     @Test
     void unsavedJournalDoesNotFailTheSentMail() {
-        when(mailLogs.save(any())).thenThrow(new DataAccessResourceFailureException("db down"));
+        when(mailLogs.save(any())).thenThrow(new DataAccessResourceFailureException("db down"))
+                .thenThrow(new CannotCreateTransactionException("no connection"));
 
+        assertThat(service(true).send("u1", "c1", MAIL)).isTrue();
         assertThat(service(true).send("u1", "c1", MAIL)).isTrue();
     }
 }

@@ -27,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
@@ -277,13 +278,30 @@ class ToolCallRecorderTest {
         assertEquals(ToolApprovalService.DecisionOutcome.RECORDED, approvals.decide(USER, CONVERSATION,
                 request.approvalId(), ToolApprovalService.Verdict.APPROVE, edited));
 
-        assertEquals("envoyé", result.get(5, TimeUnit.SECONDS));
+        var executed = result.get(5, TimeUnit.SECONDS);
+        assertEquals("envoyé" + ToolCallRecorder.EDITED_ARGUMENTS_NOTE.formatted(received.get()), executed,
+                "arguments exécutés rendus au LLM");
         assertEquals(edited, ToolCallRecorder.arguments(received.get()));
         assertEquals(edited, approvalRecorder.calls().getFirst().arguments());
         var announced = emitted.stream().filter(ToolCallToken.class::isInstance).map(ToolCallToken.class::cast)
                 .toList();
         assertEquals(new ToolCallToken("1", "send_email", edited), announced.getLast(),
                 "arguments modifiés annoncés avec le même identifiant");
+    }
+
+    @Test
+    void exhaustedBudgetRefusesWithoutAskingForApproval() {
+        var approvals = approvalsFor(Duration.ofSeconds(5), "get_attachment_content");
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var attachment = approvalRecorder.wrap(tool("get_attachment_content", (in, ctx) -> fail("budget épuisé")))[0];
+        Map<String, Object> values = new HashMap<>(contextWithSink(USER, CONVERSATION).getContext());
+        values.put(ToolContextKeys.CTX_TOOL_CALL_BUDGET, new AtomicInteger(0));
+        var ctx = new ToolContext(values);
+
+        assertEquals(ToolCallBudget.EXHAUSTED_MESSAGE, attachment.call("{}", ctx));
+
+        assertTrue(emitted.stream().noneMatch(ApprovalRequiredToken.class::isInstance));
+        assertEquals(ToolCallRecord.STATUS_BUDGET_EXHAUSTED, approvalRecorder.calls().getFirst().status());
     }
 
     @Test

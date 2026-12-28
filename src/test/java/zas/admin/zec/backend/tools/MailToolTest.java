@@ -17,7 +17,6 @@ import zas.admin.zec.backend.actions.mail.MailSendService;
 import zas.admin.zec.backend.actions.mail.MailSendService.OutgoingMail;
 import zas.admin.zec.backend.actions.mail.UserEmailService;
 import zas.admin.zec.backend.config.properties.ZiaMailProperties;
-import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.entity.UserEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 import zas.admin.zec.backend.persistence.repository.EmailVerificationRepository;
@@ -78,10 +77,12 @@ class MailToolTest {
         artifact(PRESENTATION_ID, Artifact.PRESENTATION, "Bilan");
         when(exporter.export(any(), any())).thenReturn(new byte[]{1});
         when(renderer.pptx(any())).thenReturn(new byte[]{2});
-        when(attachmentRepository.findAllByConversationIdAndUserId(CONVERSATION, USER)).thenReturn(List.of(
-                upload("note.pdf", AttachmentStatus.PROCESSED, 3), upload("note.pdf.txt", AttachmentStatus.PROCESSED, 3),
-                upload("brouillon.docx", AttachmentStatus.PENDING, 3),
-                upload("gros.zip", AttachmentStatus.PROCESSED, (int) DataSize.ofMegabytes(1).toBytes())));
+        when(attachmentRepository.findFilesByConversationIdAndUserId(CONVERSATION, USER)).thenReturn(List.of(
+                upload(1, "note.pdf", AttachmentStatus.PROCESSED, 3), upload(2, "note.pdf.txt", AttachmentStatus.PROCESSED, 3),
+                upload(3, "brouillon.docx", AttachmentStatus.PENDING, 3),
+                upload(4, "gros.zip", AttachmentStatus.PROCESSED, DataSize.ofMegabytes(1).toBytes()),
+                upload(5, "double.pdf", AttachmentStatus.PROCESSED, 3), upload(6, "DOUBLE.pdf", AttachmentStatus.PROCESSED, 3)));
+        when(attachmentRepository.findFileBytesById(1L)).thenReturn(Optional.of(new byte[3]));
     }
 
     private void artifact(UUID id, String type, String title) {
@@ -89,12 +90,14 @@ class MailToolTest {
                 .when(artifactService).get(USER, CONVERSATION, id);
     }
 
-    private static AttachmentEntity upload(String filename, AttachmentStatus status, int size) {
-        var upload = new AttachmentEntity();
-        upload.setFilename(filename);
-        upload.setStatus(status);
-        upload.setFileBytes(new byte[size]);
-        return upload;
+    private static AttachmentRepository.AttachmentFile upload(long id, String filename, AttachmentStatus status,
+                                                              long size) {
+        return new AttachmentRepository.AttachmentFile() {
+            public Long getId() { return id; }
+            public String getFilename() { return filename; }
+            public Long getFileSize() { return size; }
+            public AttachmentStatus getStatus() { return status; }
+        };
     }
 
     private static ToolContext context() {
@@ -162,16 +165,20 @@ class MailToolTest {
                 "pdf", null)))).contains("une présentation se joint au format pptx");
         assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(DOCUMENT_ID.toString(),
                 "pptx", null)))).contains("pièce jointe « Note: AVS » : Format d'export inconnu");
-        assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, "brouillon"))))
+        assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, "brouillon.docx"))))
                 .contains("le fichier « brouillon.docx » n'est pas disponible");
-        assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, "absent.pdf"))))
-                .contains("Aucun fichier nommé « absent.pdf »");
+        assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, "note"))))
+                .contains("aucun fichier joint nommé exactement « note » ; fichiers disponibles : note.pdf, "
+                        + "note.pdf.txt, brouillon.docx");
+        assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, "double.pdf"))))
+                .contains("plusieurs fichiers joints nommés « double.pdf »");
         assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, " "))))
                 .contains("pièce jointe sans artifactId ni filename");
         assertThat(send(List.of(PAUL), null, "Objet", List.of(new MailTool.Attachment(null, null, "note.pdf"),
                 new MailTool.Attachment(null, null, "gros.zip")))).contains("trop volumineuses (1 Mo au plus");
 
         verify(mailSendService, never()).send(any(), any(), any());
+        verify(attachmentRepository, never()).findFileBytesById(4L);
     }
 
     @Test

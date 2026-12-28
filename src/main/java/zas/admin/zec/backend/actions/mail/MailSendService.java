@@ -8,6 +8,7 @@ import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 import zas.admin.zec.backend.actions.artifact.ArtifactExporter;
 import zas.admin.zec.backend.config.properties.ZiaMailProperties;
 import zas.admin.zec.backend.persistence.entity.MailLogEntity;
@@ -93,7 +94,7 @@ public class MailSendService {
         entry.setSentAt(Instant.now());
         try {
             mailLogs.save(entry);
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | TransactionException e) {
             log.warn("Journalisation d'un mail de la conversation {} impossible ({})", conversationId,
                     e.getClass().getSimpleName());
         }

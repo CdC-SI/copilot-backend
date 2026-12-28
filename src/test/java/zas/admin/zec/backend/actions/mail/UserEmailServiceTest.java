@@ -57,6 +57,7 @@ class UserEmailServiceTest {
         when(users.findByUsernameForUpdate("jdoe")).thenReturn(Optional.of(user));
         when(users.findById("u1")).thenReturn(Optional.of(user));
         when(verifications.findById("u1")).thenReturn(Optional.empty());
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.empty());
     }
 
     private UserEmailService service(boolean enabled) {
@@ -191,7 +192,7 @@ class UserEmailServiceTest {
     void requestCode_beforeTheResendDelay_isTooManyRequests_thenAllowed() {
         var previous = verification(NOW.plusSeconds(600));
         previous.setSentAt(NOW.minusSeconds(59));
-        when(verifications.findById("u1")).thenReturn(Optional.of(previous));
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.of(previous));
 
         assertStatus(() -> service.requestCode("jdoe", "a@zas.admin.ch"), HttpStatus.TOO_MANY_REQUESTS);
 
@@ -208,7 +209,7 @@ class UserEmailServiceTest {
         var consumed = verification(NOW.plusSeconds(600));
         consumed.setCodeHash(null);
         consumed.setSentAt(NOW.minusSeconds(30));
-        when(verifications.findById("u1")).thenReturn(Optional.of(consumed));
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.of(consumed));
 
         assertStatus(() -> service.requestCode("jdoe", "a@zas.admin.ch"), HttpStatus.TOO_MANY_REQUESTS);
         verify(mailSender, never()).send(any(SimpleMailMessage.class));
@@ -232,7 +233,7 @@ class UserEmailServiceTest {
     @Test
     void verify_rightCode_validatesTheAddressAndConsumesTheCode() {
         var verification = verification(NOW.plusSeconds(60));
-        when(verifications.findById("u1")).thenReturn(Optional.of(verification));
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.of(verification));
 
         assertThat(service.verify("jdoe", " 123456 ")).isEqualTo(new EmailStatus("h.dambrosio@zas.admin.ch", true, false));
         verify(users).updateEmail("u1", "h.dambrosio@zas.admin.ch");
@@ -252,7 +253,7 @@ class UserEmailServiceTest {
     @Test
     void verify_blankCode_isBadRequestWithoutCountingAnAttempt() {
         var verification = verification(NOW.plusSeconds(60));
-        when(verifications.findById("u1")).thenReturn(Optional.of(verification));
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.of(verification));
 
         assertError(() -> service.verify("jdoe", " "), HttpStatus.BAD_REQUEST, "CODE_INVALID");
         assertError(() -> service.verify("jdoe", null), HttpStatus.BAD_REQUEST, "CODE_INVALID");
@@ -262,7 +263,7 @@ class UserEmailServiceTest {
     @Test
     void verify_expiredCode_isBadRequestAndConsumed() {
         var verification = verification(NOW);
-        when(verifications.findById("u1")).thenReturn(Optional.of(verification));
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.of(verification));
 
         assertError(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST, "CODE_EXPIRED");
         assertThat(verification.getCodeHash()).isNull();
@@ -274,7 +275,7 @@ class UserEmailServiceTest {
     @Test
     void verify_wrongCode_countsAttempts_andTheLastOneConsumesTheCode() {
         var verification = verification(NOW.plusSeconds(60));
-        when(verifications.findById("u1")).thenReturn(Optional.of(verification));
+        when(verifications.findByUserUuidForUpdate("u1")).thenReturn(Optional.of(verification));
 
         assertStatus(() -> service.verify("jdoe", "000000"), HttpStatus.BAD_REQUEST);
         assertStatus(() -> service.verify("jdoe", "000001"), HttpStatus.BAD_REQUEST);

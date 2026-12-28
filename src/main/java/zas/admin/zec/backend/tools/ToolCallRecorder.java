@@ -58,6 +58,14 @@ public final class ToolCallRecorder {
             Answer without its result and briefly tell the user that the action was not performed.
             </tool_call_not_approved>
             """;
+    /** F25b : suffixe du résultat d'un appel exécuté avec des arguments modifiés par l'utilisateur. */
+    static final String EDITED_ARGUMENTS_NOTE = """
+
+            <user_edited_arguments>
+            The user edited the arguments before approving this call. It was executed with these arguments, which \
+            replace yours: %s
+            </user_edited_arguments>
+            """;
 
     private final List<Document> turnDocuments;
     private final ToolApprovalService approvals;
@@ -199,9 +207,17 @@ public final class ToolCallRecorder {
             emit(toolContext, new ToolCallToken(callId, tool, displayedArguments));
 
             String input = toolInput;
+            boolean edited = false;
             if (approvals != null && approvals.requiresApproval(tool,
                     contextValue(toolContext, ToolContextKeys.CTX_USER_ID),
                     contextValue(toolContext, ToolContextKeys.CTX_CONVERSATION_ID))) {
+                // Budget du tour épuisé : refus sans demander une approbation (ni un brouillon à relire) inutile.
+                if (toolContext != null && ToolCallBudget.exhausted(toolContext.getContext())) {
+                    String result = ToolCallBudget.EXHAUSTED_MESSAGE;
+                    finish(record(callSequence, callStep, tool, toolInput, ToolCallRecord.STATUS_BUDGET_EXHAUSTED,
+                            System.nanoTime(), result.length(), turnDocuments.size()), toolContext, callId);
+                    return result;
+                }
                 var approval = awaitApproval(toolContext, callId, tool, toolInput, displayedArguments);
                 String refusal = refusalStatus(approval.decision());
                 if (refusal != null) {
@@ -210,9 +226,11 @@ public final class ToolCallRecorder {
                             turnDocuments.size()), toolContext, callId);
                     return result;
                 }
-                // F25b : arguments modifiés par l'utilisateur, exécutés, journalisés et annoncés à la place de ceux du LLM.
+                // F25b : arguments modifiés par l'utilisateur, exécutés, journalisés et annoncés à la place de ceux du
+                // LLM, qui les reçoit avec le résultat (le message d'appel conservé garde ses arguments d'origine).
                 if (approval.arguments() != null) {
                     input = approval.arguments();
+                    edited = !arguments(input).equals(arguments(toolInput));
                     emit(toolContext, new ToolCallToken(callId, tool, eventArguments(arguments(input))));
                 }
             }
@@ -223,7 +241,7 @@ public final class ToolCallRecorder {
                 String result = delegate.call(input, toolContext);
                 finish(record(callSequence, callStep, tool, input, statusOf(result), start,
                         result == null ? 0 : result.length(), documentsBefore), toolContext, callId);
-                return result;
+                return edited ? Objects.toString(result, "") + EDITED_ARGUMENTS_NOTE.formatted(input) : result;
             } catch (RuntimeException e) {
                 finish(record(callSequence, callStep, tool, input, ToolCallRecord.STATUS_ERROR, start, 0,
                         documentsBefore), toolContext, callId);

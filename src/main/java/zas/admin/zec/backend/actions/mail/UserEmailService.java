@@ -116,7 +116,7 @@ public class UserEmailService {
             throw new UserEmailException(HttpStatus.CONFLICT, "EMAIL_ALREADY_VERIFIED");
         }
         var now = clock.instant();
-        var previous = verifications.findById(user.getUuid());
+        var previous = verifications.findByUserUuidForUpdate(user.getUuid());
         if (previous.isPresent() && previous.get().getSentAt().plus(properties.verification().resendDelay()).isAfter(now)) {
             throw new UserEmailException(HttpStatus.TOO_MANY_REQUESTS, "CODE_RESEND_DELAY");
         }
@@ -150,7 +150,7 @@ public class UserEmailService {
             throw new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_INVALID");
         }
         var user = lockedUser(username);
-        var verification = verifications.findById(user.getUuid())
+        var verification = verifications.findByUserUuidForUpdate(user.getUuid())
                 .filter(pending -> pending.getCodeHash() != null)
                 .orElseThrow(() -> new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_NONE"));
         if (!verification.getExpiresAt().isAfter(clock.instant())) {

@@ -18,7 +18,6 @@ import zas.admin.zec.backend.actions.mail.MailSendService;
 import zas.admin.zec.backend.actions.mail.UserEmailException;
 import zas.admin.zec.backend.actions.mail.UserEmailService;
 import zas.admin.zec.backend.config.properties.ZiaMailProperties;
-import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 
 import java.util.ArrayList;
@@ -54,7 +53,7 @@ public class MailTool {
                     required = false) String artifactId,
             @ToolParam(description = "Format de l'artefact : docx (par défaut) ou pdf pour un document, pptx pour "
                     + "une présentation.", required = false) String format,
-            @ToolParam(description = "Nom d'un fichier joint à la conversation par l'utilisateur.", required = false)
+            @ToolParam(description = "Nom exact d'un fichier joint à la conversation par l'utilisateur.", required = false)
             String filename) {}
 
     /** Demande refusée, avec la raison pour l'agent. */
@@ -165,8 +164,9 @@ public class MailTool {
         if (requested == null || requested.isEmpty()) {
             return List.of();
         }
-        List<AttachmentEntity> uploads = null;
+        List<AttachmentRepository.AttachmentFile> uploads = null;
         var files = new ArrayList<MailSendService.Attachment>();
+        long maxSize = properties.maxAttachmentsSize().toBytes();
         long totalSize = 0;
         for (var item : requested) {
             if (item == null) {
@@ -177,21 +177,29 @@ public class MailTool {
                 file = artifact(scope, item);
             } else if (hasText(item.filename())) {
                 if (uploads == null) {
-                    uploads = attachmentRepository.findAllByConversationIdAndUserId(scope.conversationId(),
+                    uploads = attachmentRepository.findFilesByConversationIdAndUserId(scope.conversationId(),
                             scope.userId());
                 }
-                file = upload(uploads, item.filename().strip());
+                var upload = upload(uploads, item.filename().strip());
+                if (totalSize + upload.getFileSize() > maxSize) {
+                    throw tooLarge();
+                }
+                file = load(upload);
             } else {
                 throw new Refused("pièce jointe sans artifactId ni filename.");
             }
             totalSize += file.content().length;
-            if (totalSize > properties.maxAttachmentsSize().toBytes()) {
-                throw new Refused("pièces jointes trop volumineuses (%d Mo au plus au total)."
-                        .formatted(properties.maxAttachmentsSize().toMegabytes()));
+            if (totalSize > maxSize) {
+                throw tooLarge();
             }
             files.add(file);
         }
         return files;
+    }
+
+    private Refused tooLarge() {
+        return new Refused("pièces jointes trop volumineuses (%d Mo au plus au total)."
+                .formatted(properties.maxAttachmentsSize().toMegabytes()));
     }
 
     private MailSendService.Attachment artifact(ArtifactScope scope, Attachment item) {
@@ -221,26 +229,38 @@ public class MailTool {
         }
     }
 
-    /** Fichier de nom exact (sans casse), sinon celui dont le nom contient {@code filename}, traité. */
-    private static MailSendService.Attachment upload(List<AttachmentEntity> uploads, String filename) {
+    /**
+     * Fichier joint de nom exact (sans casse) et unique : le fichier envoyé est celui que l'utilisateur a relu dans le
+     * brouillon, jamais un nom approchant.
+     */
+    private static AttachmentRepository.AttachmentFile upload(List<AttachmentRepository.AttachmentFile> uploads,
+                                                              String filename) {
         var exact = uploads.stream().filter(upload -> filename.equalsIgnoreCase(upload.getFilename())).toList();
-        AttachmentEntity upload;
-        if (exact.size() == 1) {
-            upload = exact.getFirst();
-        } else {
-            var selection = AttachmentSelection.select(uploads, filename, NAME);
-            if (selection.attachment() == null) {
-                throw new Refused(selection.message());
-            }
-            upload = selection.attachment();
+        if (exact.size() != 1) {
+            var names = uploads.stream().map(AttachmentRepository.AttachmentFile::getFilename).distinct().toList();
+            throw new Refused((exact.isEmpty() ? "aucun fichier joint nommé exactement « %s »"
+                    : "plusieurs fichiers joints nommés « %s »").formatted(filename)
+                    + (names.isEmpty() ? " (aucun fichier joint à la conversation)."
+                    : exact.isEmpty() ? " ; fichiers disponibles : " + String.join(", ", names) + "."
+                    : " ; demandez à l'utilisateur de lever l'ambiguïté."));
         }
-        if (upload.getStatus() != AttachmentStatus.PROCESSED || upload.getFileBytes() == null) {
-            throw new Refused("le fichier « %s » n'est pas disponible (traitement en cours ou en échec)."
-                    .formatted(upload.getFilename()));
+        var upload = exact.getFirst();
+        if (upload.getStatus() != AttachmentStatus.PROCESSED) {
+            throw new Refused(unavailable(upload.getFilename()));
         }
+        return upload;
+    }
+
+    private MailSendService.Attachment load(AttachmentRepository.AttachmentFile upload) {
+        var bytes = attachmentRepository.findFileBytesById(upload.getId())
+                .orElseThrow(() -> new Refused(unavailable(upload.getFilename())));
         var contentType = MediaTypeFactory.getMediaType(upload.getFilename())
                 .orElse(MediaType.APPLICATION_OCTET_STREAM).toString();
-        return new MailSendService.Attachment(upload.getFilename(), contentType, upload.getFileBytes());
+        return new MailSendService.Attachment(upload.getFilename(), contentType, bytes);
+    }
+
+    private static String unavailable(String filename) {
+        return "le fichier « %s » n'est pas disponible (traitement en cours ou en échec).".formatted(filename);
     }
 
     private static String confirmation(MailSendService.OutgoingMail mail) {

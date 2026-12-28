@@ -246,8 +246,9 @@ public class RAGChatService extends AbstractChatService {
         if (!insuredDocumentsTool) {
             turnTools = without(turnTools, INSURED_DOCUMENT_READING_TOOL);
         }
-        // F25b : l'envoi de mails n'est offert, avec ses règles, qu'à un utilisateur ayant une adresse validée.
-        if (!mailTool.available(userId)) {
+        // F25b : l'envoi de mails n'est offert, avec ses règles, qu'à un utilisateur ayant une adresse validée, et
+        // seulement si chaque envoi passe par la relecture de l'utilisateur (approbation modifiable).
+        if (!mailTool.available(userId) || !toolApprovalService.isEditable(MailTool.NAME)) {
             turnTools = without(turnTools, MailTool.NAME);
         }
         boolean mailToolOffered = offers(turnTools, MailTool.NAME);

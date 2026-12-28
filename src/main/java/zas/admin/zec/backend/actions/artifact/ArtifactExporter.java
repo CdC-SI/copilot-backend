@@ -12,6 +12,7 @@ import org.commonmark.Extension;
 import org.commonmark.ext.gfm.tables.TableBlock;
 import org.commonmark.ext.gfm.tables.TableCell;
 import org.commonmark.ext.gfm.tables.TablesExtension;
+import org.commonmark.node.AbstractVisitor;
 import org.commonmark.node.BlockQuote;
 import org.commonmark.node.BulletList;
 import org.commonmark.node.Code;
@@ -112,9 +113,33 @@ public class ArtifactExporter {
         };
     }
 
-    /** Fragment HTML du Markdown (HTML brut échappé, URL dangereuses neutralisées), corps des mails (F25b). */
+    /**
+     * Fragment HTML du Markdown (HTML brut échappé, URL dangereuses neutralisées), corps des mails (F25b). Les images
+     * sont remplacées par leur texte alternatif : une image distante chargée par le client mail divulguerait l'ouverture
+     * du message (et toute donnée placée dans son URL) à un serveur tiers.
+     */
     public static String toHtml(String markdown) {
-        return HTML.render(PARSER.parse(markdown));
+        var document = PARSER.parse(markdown);
+        document.accept(new AbstractVisitor() {
+            @Override
+            public void visit(Image image) {
+                var alt = new StringBuilder();
+                image.accept(new AbstractVisitor() {
+                    @Override
+                    public void visit(Text text) {
+                        alt.append(text.getLiteral());
+                    }
+
+                    @Override
+                    public void visit(Code code) {
+                        alt.append(code.getLiteral());
+                    }
+                });
+                image.insertBefore(new Text(alt.toString()));
+                image.unlink();
+            }
+        });
+        return HTML.render(document);
     }
 
     private static String xmlSafe(String text) {
