@@ -148,6 +148,9 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   « titre / date » et numéro copiés de la mise en page) : xport?format=pptx et aperçu
   GET …/artifacts/{artifactId}/slides/{n} (PNG 1280 px, ETag). Sans Arial dans l'image, les aperçus utilisent la
   police de repli (DejaVu Sans) ; le PPTX garde celle du modèle. Les outils d'un type ignorent les artefacts de l'autre.
+- **Langues sources validées** (F29, `actions/translation`) : liste tenue par les administrateurs
+  (`translation_source_language` : code ISO 639-1, date de validation, remarque), lue par tous
+  (`GET /api/translation/source-languages`) pour l'aide ; purement informative, sans effet sur les outils de traduction.
 
 ## Bonnes pratiques
 
