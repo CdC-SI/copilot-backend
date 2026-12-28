@@ -3,13 +3,17 @@ package zas.admin.zec.backend.actions.rate;
 import org.springframework.stereotype.Service;
 import zas.admin.zec.backend.persistence.entity.AbstractFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 import zas.admin.zec.backend.persistence.entity.MessageFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity;
+import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.MessageFeedbackRepository;
 import zas.admin.zec.backend.persistence.repository.SourceFeedbackRepository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity.FeedbackType.NEGATIVE;
 import static zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity.FeedbackType.POSITIVE;
@@ -19,21 +23,89 @@ public class FeedbackService {
     private final MessageFeedbackRepository messageFeedbackRepository;
     private final SourceFeedbackRepository sourceFeedbackRepository;
     private final FeedbackNotificationService notificationService;
+    private final ConversationRepository conversationRepository;
 
     public FeedbackService(MessageFeedbackRepository messageFeedbackRepository,
                             SourceFeedbackRepository sourceFeedbackRepository,
-                            FeedbackNotificationService notificationService) {
+                            FeedbackNotificationService notificationService,
+                            ConversationRepository conversationRepository) {
         this.messageFeedbackRepository = messageFeedbackRepository;
         this.sourceFeedbackRepository = sourceFeedbackRepository;
         this.notificationService = notificationService;
+        this.conversationRepository = conversationRepository;
     }
 
+    /** Sans passage : remplace le feedback de l'utilisateur sur la réponse entière ; avec : ajoute une ligne. */
     public void sendFeedback(String userId, Feedback feedback) {
-        messageFeedbackRepository.findByUserUuidAndConversationUuidAndMessageUuid(userId, feedback.conversationId(), feedback.messageId())
+        if (feedback.segment() != null) {
+            createFeedback(userId, feedback);
+            return;
+        }
+        messageFeedbackRepository.findFirstByUserUuidAndConversationUuidAndMessageUuidAndFeedbackTypeAndSegmentIsNullOrderByIdDesc(
+                        userId, feedback.conversationId(), feedback.messageId(), FeedbackType.ANSWER)
                 .ifPresentOrElse(
                         messageFeedback -> updateFeedback(messageFeedback, feedback),
                         () -> createFeedback(userId, feedback));
 
+    }
+
+    /**
+     * Feedback sur une traduction de zia-translation : texte source, traduction et métadonnées repris de
+     * {@code chat_history.translation_meta}. Même règle que les réponses : sans passage, remplace ; avec, ajoute.
+     *
+     * @throws TranslationNotFoundException message absent pour cet utilisateur, ou sans traduction
+     */
+    public void sendFeedback(String userId, TranslationFeedback feedback) {
+        Map<String, Object> translation = findTranslation(userId, feedback);
+        MessageFeedbackEntity entity = feedback.segment() == null
+                ? messageFeedbackRepository.findFirstByUserUuidAndConversationUuidAndMessageUuidAndFeedbackTypeAndSegmentIsNullOrderByIdDesc(
+                        userId, feedback.conversationId(), feedback.messageId(), FeedbackType.TRANSLATION)
+                        .orElseGet(MessageFeedbackEntity::new)
+                : new MessageFeedbackEntity();
+        entity.setUserUuid(userId);
+        entity.setConversationUuid(feedback.conversationId());
+        entity.setMessageUuid(feedback.messageId());
+        entity.setFeedbackType(FeedbackType.TRANSLATION);
+        entity.setScore(feedback.isPositive() ? 1 : -1);
+        entity.setComment(feedback.comment());
+        entity.setTimestamp(LocalDateTime.now());
+        entity.setStatus(FeedbackStatus.NEW);
+        entity.setSegment(feedback.segment());
+        entity.setSegmentOffset(feedback.segmentOffset());
+        entity.setSentence(feedback.sentence());
+        entity.setErrorType(feedback.errorType());
+        entity.setCorrection(feedback.correction());
+        entity.setQuestion(text(translation.get("sourceText")));
+        entity.setAnswer(text(translation.get("translatedText")));
+        Map<?, ?> metadata = translation.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
+        entity.setSourceLanguage(text(metadata.get("sourceLanguage")));
+        entity.setTargetLanguage(text(metadata.get("targetLanguage")));
+        entity.setModel(text(metadata.get("model")));
+        entity.setPromptName(text(metadata.get("promptName")));
+        entity.setPromptVersion(text(metadata.get("promptVersion")));
+
+        messageFeedbackRepository.save(entity);
+        notifyIfNegative(entity);
+    }
+
+    /** La traduction qui contient le passage ; sans passage, ou si aucune ne le contient, la première. */
+    private Map<String, Object> findTranslation(String userId, TranslationFeedback feedback) {
+        List<Map<String, Object>> translations = conversationRepository
+                .findByConversationIdAndMessageId(feedback.conversationId(), feedback.messageId())
+                .filter(message -> userId.equals(message.getUserId()))
+                .map(message -> message.getTranslationMeta())
+                .filter(items -> !items.isEmpty())
+                .orElseThrow(() -> new TranslationNotFoundException(feedback.conversationId(), feedback.messageId()));
+        return Optional.ofNullable(feedback.segment())
+                .flatMap(segment -> translations.stream()
+                        .filter(item -> text(item.get("translatedText")) != null
+                                && text(item.get("translatedText")).contains(segment))
+                        .findFirst())
+                .orElse(translations.getFirst());
+    }
+
+    private static String text(Object value) {
+        return value instanceof String s ? s : null;
     }
 
     public void sendFeedback(String userId, SourceFeedback feedback) {
@@ -77,6 +149,9 @@ public class FeedbackService {
         messageFeedback.setQuestion(feedback.question());
         messageFeedback.setAnswer(feedback.answer());
         messageFeedback.setCategory(feedback.category());
+        messageFeedback.setSegment(feedback.segment());
+        messageFeedback.setSegmentOffset(feedback.segmentOffset());
+        messageFeedback.setSentence(feedback.sentence());
 
         messageFeedbackRepository.save(messageFeedback);
         notifyIfNegative(messageFeedback);

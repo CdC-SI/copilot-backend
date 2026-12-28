@@ -9,6 +9,7 @@ import zas.admin.zec.backend.actions.analyze.model.FeedbackReportConfig;
 import zas.admin.zec.backend.config.ExceptionsHandler;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 
 import java.time.Instant;
 import java.util.List;
@@ -39,7 +40,7 @@ class FeedbackKPIControllerTest {
 
     @Test
     void stats_passesRange() throws Exception {
-        when(queryService.stats("7d")).thenReturn(new FeedbackDTO.Stats(4, 3, 1, 0.75, List.of(), List.of(), List.of(), List.of()));
+        when(queryService.stats("7d", FeedbackType.ANSWER)).thenReturn(new FeedbackDTO.Stats(4, 3, 1, 0.75, List.of(), List.of(), List.of(), List.of()));
 
         mvc.perform(get("/api/feedback/stats").param("range", "7d"))
                 .andExpect(status().isOk())
@@ -48,7 +49,7 @@ class FeedbackKPIControllerTest {
 
     @Test
     void messages_convertsFilters() throws Exception {
-        when(queryService.listMessages("30d", true, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER)).thenReturn(List.of(message()));
+        when(queryService.listMessages("30d", true, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, FeedbackType.ANSWER)).thenReturn(List.of(message()));
 
         mvc.perform(get("/api/feedback/messages").param("range", "30d").param("includeDetails", "true")
                         .param("status", "NEW").param("category", "WRONG_ANSWER"))
@@ -60,7 +61,17 @@ class FeedbackKPIControllerTest {
     void messages_defaultsWithoutFilters() throws Exception {
         mvc.perform(get("/api/feedback/messages")).andExpect(status().isOk());
 
-        verify(queryService).listMessages(null, false, null, null);
+        verify(queryService).listMessages(null, false, null, null, FeedbackType.ANSWER);
+    }
+
+    @Test
+    void translationType_isPassedToStatsAndMessages() throws Exception {
+        when(queryService.stats(null, FeedbackType.TRANSLATION)).thenReturn(new FeedbackDTO.Stats(0, 0, 0, 0, List.of(), List.of(), List.of(), List.of()));
+
+        mvc.perform(get("/api/feedback/stats").param("type", "TRANSLATION")).andExpect(status().isOk());
+        mvc.perform(get("/api/feedback/messages").param("type", "TRANSLATION")).andExpect(status().isOk());
+
+        verify(queryService).listMessages(null, false, null, null, FeedbackType.TRANSLATION);
     }
 
     @Test
@@ -109,6 +120,7 @@ class FeedbackKPIControllerTest {
 
     private static FeedbackDTO.MessageFeedback message() {
         return new FeedbackDTO.MessageFeedback(1L, "u1", "c1", "m1", 1, null, Instant.parse("2024-01-01T10:00:00Z"),
-                null, null, List.of(), FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER);
+                null, null, List.of(), FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER,
+                FeedbackType.ANSWER, null, null, null, null, null, null, null, null);
     }
 }

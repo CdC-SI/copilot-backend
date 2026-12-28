@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -269,6 +270,8 @@ public class ConversationService {
         Map<String, String> promptVersions = new ConcurrentHashMap<>();
         AtomicReference<TurnUsage> turnUsage = new AtomicReference<>();
         AtomicReference<ToolCallRecorder> toolCallRecorder = new AtomicReference<>();
+        // Traductions de zia-translation du tour (translate_text), dans l'ordre des appels.
+        List<Map<String, Object>> translations = new CopyOnWriteArrayList<>();
         // Réponse servant à générer le titre, renseignée après l'enregistrement d'une nouvelle conversation.
         AtomicReference<String> titleToGenerate = new AtomicReference<>();
 
@@ -311,6 +314,10 @@ public class ConversationService {
                         workspace.set(workspaceToken.name());
                         yield Flux.just(ChatStreamEvent.workspace(workspaceToken.name()));
                     }
+                    case TranslationToken translationToken -> {
+                        translations.add(translationToken.toMap());
+                        yield Flux.just(ChatStreamEvent.translation(translationToken));
+                    }
                     case ToolCallToken toolCallToken -> Flux.just(ChatStreamEvent.toolCall(toolCallToken));
                     case ToolResultToken toolResultToken -> Flux.just(ChatStreamEvent.toolResult(toolResultToken));
                     case ApprovalRequiredToken approvalToken -> Flux.just(ChatStreamEvent.approvalRequired(approvalToken));
@@ -328,7 +335,8 @@ public class ConversationService {
                     boolean interrupted = generationRegistry.saving(generation);
                     var exchange = new StreamedExchange(assistantMessage.toString(), savedSources(sources, citedSources),
                             List.copyOf(suggestions), workspace.get(),
-                            traceForSave(turnTrace, toolCallRecorder, promptVersions), turnUsage.get());
+                            traceForSave(turnTrace, toolCallRecorder, promptVersions), turnUsage.get(),
+                            translations.isEmpty() ? null : List.copyOf(translations));
                     // suppressCancel : l'enregistrement n'est jamais annulé une fois lancé.
                     // done n'est émis qu'après le commit (et la sortie du registre).
                     return Mono.fromFuture(saveAsync(generation, () -> saveExchange(question, userId, assistantMessageId,
@@ -397,7 +405,8 @@ public class ConversationService {
     }
     /** Contenu streamé d'un échange (texte de la réponse et métadonnées), figé au moment de l'enregistrement. */
     private record StreamedExchange(String answer, List<Source> sources, List<String> suggestions,
-                                    String workspace, TurnTrace turnTrace, TurnUsage usage) {}
+                                    String workspace, TurnTrace turnTrace, TurnUsage usage,
+                                    List<Map<String, Object>> translations) {}
 
     private static CompletableFuture<Void> persistAsync(Runnable task) {
         return CompletableFuture.runAsync(task, runnable -> Schedulers.boundedElastic().schedule(runnable));
@@ -631,7 +640,7 @@ public class ConversationService {
                 question.language(), question.query(), "USER", null, null, userMessageTimestamp, exchange.workspace());
         var assistantMessage = new Message(assistantMessageId, userId, question.conversationId(), null,
                 question.language(), exchange.answer(), "LLM", exchange.sources(), exchange.suggestions(),
-                LocalDateTime.now(), exchange.workspace(), exchange.turnTrace(), interrupted);
+                LocalDateTime.now(), exchange.workspace(), exchange.turnTrace(), interrupted, exchange.translations());
 
         transactionTemplate.executeWithoutResult(status -> {
             if (!replacedMessageIds.isEmpty()) {
@@ -679,7 +688,8 @@ public class ConversationService {
                         message.getTimestamp(),
                         message.getWorkspace(),
                         message.getConsultedSources() != null ? TurnTrace.fromMap(message.getConsultedSources()) : null,
-                        message.isInterrupted()
+                        message.isInterrupted(),
+                        message.getTranslationMeta()
                 ))
                 .toList();
     }
@@ -735,6 +745,7 @@ public class ConversationService {
         entity.setInterrupted(message.interrupted());
         entity.setConsultedSources(message.turnTrace() != null ? message.turnTrace().toMap() : null);
         entity.setToolCalls(message.turnTrace() != null ? message.turnTrace().toolCallsAsMaps() : null);
+        entity.setTranslationMeta(message.translations());
         entity.setUsage(message.turnTrace() != null && message.turnTrace().usage() != null
                 ? message.turnTrace().usage().toMap() : null);
 

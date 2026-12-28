@@ -48,6 +48,7 @@ import zas.admin.zec.backend.rag.token.SourceToken;
 import zas.admin.zec.backend.rag.token.StatusToken;
 import zas.admin.zec.backend.rag.token.SuggestionToken;
 import zas.admin.zec.backend.rag.token.TextToken;
+import zas.admin.zec.backend.rag.token.TranslationToken;
 import zas.admin.zec.backend.rag.token.Token;
 import zas.admin.zec.backend.rag.token.ToolCallToken;
 import zas.admin.zec.backend.rag.token.ToolResultToken;
@@ -469,6 +470,27 @@ class ConversationServiceStreamTest {
         assertEquals(ChatStreamEvent.DONE, output.getLast().type());
         verify(conversationRepository).deleteByUserIdAndConversationIdAndMessageIdIn(eq(USER), eq(CONVERSATION),
                 argThat(ids -> ids.contains(interruptedId) && ids.size() == 2));
+    }
+
+    @Test
+    @DisplayName("traduction : événement translation, enregistrée avec la réponse et rendue dans l'historique")
+    void translation_isStreamedSavedAndReloaded() {
+        var token = new TranslationToken("Hallo", "Bonjour", Map.of("targetLanguage", "fr"));
+        when(chatService.answer(any(), eq(USER), any())).thenReturn(Flux.just(token, text("Bonjour")));
+
+        var output = stream(question(null)).collectList().block(ASYNC);
+
+        assertEquals(List.of("start", "translation", "text_delta", "done"), types(output));
+        assertEquals(new ChatStreamEvent.Translation("Hallo", "Bonjour", Map.of("targetLanguage", "fr")),
+                output.get(1).data());
+        var saved = savedMessages(2);
+        assertNull(saved.get(0).getTranslationMeta(), "rien sur la question");
+        assertEquals(List.of(token.toMap()), saved.get(1).getTranslationMeta());
+
+        when(conversationRepository.findByConversationIdAndUserIdOrderByTimestamp(eq(CONVERSATION), eq(USER), any()))
+                .thenReturn(List.of(saved.get(1)));
+        assertEquals(List.of(token.toMap()),
+                service.getByConversationIdAndUserId(CONVERSATION, USER).messages().getFirst().translations());
     }
 
     @Test

@@ -193,6 +193,28 @@ class MigrationStartupIT {
         assertTrue(tempDocuments.findByIdForUpdate(doc.getId()).isPresent());
     }
 
+    @Test
+    @Transactional
+    void chatFeedbackRowsWrittenWithoutTheNewColumnsReadAsWholeAnswerFeedback() {
+        // Insert as before V31 (no feedback_type): what the migration gives the existing rows.
+        jdbcTemplate.update("insert into chat_feedback (user_uuid, conversation_uuid, message_uuid, score, comment, timestamp)"
+                + " values (?, ?, ?, ?, ?, ?)", "migration-it-user", "c1", "m1", 1, "x".repeat(300), LocalDateTime.now());
+
+        var row = jdbcTemplate.queryForMap("select feedback_type, status, segment, error_type, model, length(comment) as len"
+                + " from chat_feedback where user_uuid = 'migration-it-user'");
+        assertEquals("ANSWER", row.get("feedback_type"));
+        assertEquals("NEW", row.get("status"));
+        assertNull(row.get("segment"));
+        assertNull(row.get("error_type"));
+        assertNull(row.get("model"));
+        assertEquals(300, ((Number) row.get("len")).intValue());
+
+        // Last: the failed insert aborts the transaction.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbcTemplate.update(
+                "insert into chat_feedback (user_uuid, conversation_uuid, message_uuid, score, feedback_type, error_type)"
+                        + " values ('migration-it-user', 'c1', 'm1', -1, 'ANSWER', 'OMISSION')"));
+    }
+
     private HttpRequest.Builder request(String path) {
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
                         + environment.getRequiredProperty("local.server.port") + "/zia" + path))

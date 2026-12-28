@@ -3,6 +3,7 @@ package zas.admin.zec.backend.actions.analyze;
 import org.junit.jupiter.api.Test;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 import zas.admin.zec.backend.persistence.repository.MessageFeedbackRepository;
 import zas.admin.zec.backend.persistence.repository.SourceFeedbackRepository;
 
@@ -39,6 +40,7 @@ class FeedbackReportServiceTest {
 
         var lateMessage = message(1L, -1, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, START.plusDays(3));
         var earlyMessage = message(2L, -1, FeedbackStatus.NEW, null, START.plusDays(1));
+        earlyMessage.setFeedbackType(FeedbackType.TRANSLATION);
         var sourceFeedback = source(3L, "doc", FeedbackStatus.NEW, FeedbackCategory.WRONG_SOURCE);
         sourceFeedback.setTimestamp(START.plusDays(2));
         when(msgRepo.findByTimestampBetweenAndStatus(START, END, FeedbackStatus.NEW)).thenReturn(List.of(lateMessage, earlyMessage));
@@ -59,7 +61,7 @@ class FeedbackReportServiceTest {
         assertThat(report.pendingItems())
                 .extracting(FeedbackReportService.PendingItem::kind, FeedbackReportService.PendingItem::question)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("Message", "question-2"),
+                        org.assertj.core.groups.Tuple.tuple("Traduction", "question-2"),
                         org.assertj.core.groups.Tuple.tuple("Source", "question-3"),
                         org.assertj.core.groups.Tuple.tuple("Message", "question-1"));
     }

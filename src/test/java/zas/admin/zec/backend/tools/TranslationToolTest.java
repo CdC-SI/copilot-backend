@@ -6,12 +6,17 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.beans.factory.ObjectProvider;
+import reactor.core.publisher.Sinks;
 import tools.jackson.databind.JsonNode;
 import zas.admin.zec.backend.actions.task.Task;
 import zas.admin.zec.backend.actions.task.TaskService;
+import zas.admin.zec.backend.actions.translate.PlainTextTranslator;
+import zas.admin.zec.backend.actions.translate.PlainTextTranslator.Translation;
 import zas.admin.zec.backend.actions.translate.TranslationTaskHandler;
 import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.rag.token.Token;
+import zas.admin.zec.backend.rag.token.TranslationToken;
 
 import java.util.HashMap;
 import java.util.List;
@@ -31,12 +36,16 @@ class TranslationToolTest {
     private final TranslationClient client = mock(TranslationClient.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<TranslationClient> provider = mock(ObjectProvider.class);
+    private final PlainTextTranslator translator = mock(PlainTextTranslator.class);
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<PlainTextTranslator> translatorProvider = mock(ObjectProvider.class);
     private final AttachmentRepository repository = mock(AttachmentRepository.class);
     private final TaskService taskService = mock(TaskService.class);
-    private final TranslationTool tool = new TranslationTool(provider, repository, taskService);
+    private final TranslationTool tool = new TranslationTool(provider, translatorProvider, repository, taskService);
 
     TranslationToolTest() {
         when(provider.getIfAvailable()).thenReturn(client);
+        when(translatorProvider.getIfAvailable()).thenReturn(translator);
     }
 
     private static ToolContext context(String token) {
@@ -65,9 +74,31 @@ class TranslationToolTest {
 
     @Test
     void translateTextReturnsTheTranslationOfTheService() {
-        when(client.translatePlainText("Bonjour", "de", "Bearer t")).thenReturn("Hallo");
+        when(translator.translate("Bonjour", "de", "Bearer t")).thenReturn(new Translation("Hallo", Map.of()));
 
         assertEquals("Hallo", tool.translateText("Bonjour", " DE ", context("Bearer t")));
+    }
+
+    @Test
+    void translateTextSendsTheTranslationToTheStreamOnlyOnSuccess() {
+        Sinks.Many<Token> sink = Sinks.many().unicast().onBackpressureBuffer();
+        var context = new ToolContext(Map.of(ToolContextKeys.CTX_USER_TOKEN, "Bearer t",
+                ToolContextKeys.CTX_STATUS_SINK, sink));
+        var metadata = Map.<String, Object>of("model", "Qwen3", "promptVersion", "a1b2c3d4", "targetLanguage", "de");
+        when(translator.translate("Bonjour", "de", "Bearer t"))
+                .thenReturn(new Translation("Hallo", metadata), new Translation("Hallo", Map.of()), null);
+
+        tool.translateText("Bonjour", "de", context);
+        tool.translateText("Bonjour", "de", context);
+        tool.translateText("Bonjour", "de", context);
+        sink.tryEmitComplete();
+
+        // Métadonnées de zia-translation, sinon (ancienne version du service) la langue cible demandée.
+        var tokens = sink.asFlux().collectList().block();
+        assertEquals(List.of(new TranslationToken("Bonjour", "Hallo", metadata),
+                new TranslationToken("Bonjour", "Hallo", Map.of("targetLanguage", "de"))), tokens);
+        assertEquals("", tokens.getFirst().content(), "le jeton n'ajoute rien au texte de la réponse");
+        assertEquals(Map.of(), tokens.getFirst().metadata());
     }
 
     @Test
@@ -79,13 +110,13 @@ class TranslationToolTest {
                 tool.translateText("Bonjour", "de", context(null)));
         assertEquals(TranslationTool.FAILED.formatted("service de traduction indisponible."),
                 tool.translateText("Bonjour", "de", null));
-        verifyNoInteractions(client);
+        verifyNoInteractions(translator);
 
-        when(client.translatePlainText(anyString(), anyString(), anyString())).thenReturn(null);
+        when(translator.translate(anyString(), anyString(), anyString())).thenReturn(null);
         assertEquals(TranslationTool.FAILED.formatted("réponse vide du service de traduction."),
                 tool.translateText("Bonjour", "de", context("Bearer t")));
 
-        when(client.translatePlainText(anyString(), anyString(), anyString()))
+        when(translator.translate(anyString(), anyString(), anyString()))
                 .thenThrow(new ZiaAuthenticationException("expiré"));
         assertEquals(TranslationTool.FAILED.formatted("Votre session a expiré : relancez la traduction."),
                 tool.translateText("Bonjour", "de", context("Bearer t")));

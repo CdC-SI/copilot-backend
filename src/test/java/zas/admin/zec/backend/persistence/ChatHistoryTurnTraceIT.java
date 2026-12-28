@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import zas.admin.zec.backend.persistence.entity.MessageEntity;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
+import zas.admin.zec.backend.rag.token.TranslationToken;
 import zas.admin.zec.backend.rag.ConsultedSource;
 import zas.admin.zec.backend.rag.ToolCallRecord;
 import zas.admin.zec.backend.rag.TurnStatus;
@@ -91,5 +92,23 @@ class ChatHistoryTurnTraceIT extends AbstractDocumentLookupIT {
         assertEquals(1, openedProcess);
         assertEquals(1, withPromptVersion);
         assertEquals(2, callsCount);
+    }
+
+    @Test
+    void translationMetaRoundTrips() {
+        var translation = new TranslationToken("Hallo", "Bonjour", Map.of("targetLanguage", "fr")).toMap();
+        var entity = new MessageEntity();
+        entity.setUserId("user-it");
+        entity.setConversationId("conv-it");
+        entity.setMessageId(UUID.randomUUID().toString());
+        entity.setRole("LLM");
+        entity.setMessage("Bonjour");
+        entity.setLanguage("fr");
+        entity.setTimestamp(LocalDateTime.now());
+        entity.setTranslationMeta(List.of(translation));
+        Long id = repository.saveAndFlush(entity).getId();
+        entityManager.clear();
+
+        assertEquals(List.of(translation), repository.findById(id).orElseThrow().getTranslationMeta());
     }
 }
