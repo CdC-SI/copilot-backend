@@ -71,6 +71,8 @@ import zas.admin.zec.backend.actions.sourcerequest.SourceRequestController;
 import zas.admin.zec.backend.actions.sourcerequest.SourceRequestService;
 import zas.admin.zec.backend.actions.sourceview.SourceViewController;
 import zas.admin.zec.backend.actions.sourceview.SourceViewService;
+import zas.admin.zec.backend.actions.translation.SourceLanguageController;
+import zas.admin.zec.backend.actions.translation.SourceLanguageService;
 import zas.admin.zec.backend.actions.summarize.SummarizeController;
 import zas.admin.zec.backend.actions.summarize.SummarizeService;
 import zas.admin.zec.backend.actions.summarize.jms.GaimeJmsService;
@@ -148,7 +150,7 @@ class ControllerSecurityTest {
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
             SummarizeController.class, DocumentController.class, DossierController.class,
-        TaskController.class, ArtifactController.class})
+        TaskController.class, ArtifactController.class, SourceLanguageController.class})
     @EnableConfigurationProperties(ConversationStreamProperties.class)
     static class Config {
     }
@@ -187,6 +189,7 @@ class ControllerSecurityTest {
     @MockitoBean ArtifactService artifactService;
     @MockitoBean ArtifactExporter artifactExporter;
     @MockitoBean PresentationRenderer presentationRenderer;
+    @MockitoBean SourceLanguageService sourceLanguageService;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -455,6 +458,13 @@ class ControllerSecurityTest {
         list.add(json(HttpMethod.POST, "/api/alerts", Access.ADMIN, "{\"level\":\"INFO\",\"textFr\":\"Maintenance\"}"));
         list.add(json(HttpMethod.PUT, "/api/alerts/{id}", Access.ADMIN, "{\"expiresAt\":\"2030-01-01T00:00:00\"}", 1));
         list.add(call(HttpMethod.DELETE, "/api/alerts/{id}", Access.ADMIN, 1));
+        // Langues sources validées (F29)
+        list.add(get("/api/translation/source-languages", Access.USER));
+        list.add(json(HttpMethod.POST, "/api/translation/source-languages", Access.ADMIN,
+                "{\"code\":\"es\",\"validatedOn\":\"2026-12-01\"}"));
+        list.add(json(HttpMethod.PUT, "/api/translation/source-languages/{code}", Access.ADMIN,
+                "{\"validatedOn\":\"2026-12-01\"}", "es"));
+        list.add(call(HttpMethod.DELETE, "/api/translation/source-languages/{code}", Access.ADMIN, "es"));
         // Clés d'API
         list.add(json(HttpMethod.POST, "/api/api-keys", Access.ADMIN,
                 "{\"clientId\":\"5f1f8c3e-0000-4000-8000-000000000001\",\"label\":\"test\",\"expiresAt\":\"2030-01-01\"}"));
