@@ -54,6 +54,7 @@ class UserEmailServiceTest {
         user.setFirstName("Hélène Marie");
         user.setLastName("D'Ambrosio");
         when(users.findByUsername("jdoe")).thenReturn(Optional.of(user));
+        when(users.findByUsernameForUpdate("jdoe")).thenReturn(Optional.of(user));
         when(users.findById("u1")).thenReturn(Optional.of(user));
         when(verifications.findById("u1")).thenReturn(Optional.empty());
     }
@@ -105,6 +106,10 @@ class UserEmailServiceTest {
 
         verification.setExpiresAt(NOW);
         assertThat(service.status("jdoe").pending()).isFalse();
+
+        verification.setExpiresAt(NOW.plusSeconds(1));
+        verification.setCodeHash(null);
+        assertThat(service.status("jdoe").pending()).as("code consommé").isFalse();
     }
 
     @Test
@@ -131,7 +136,7 @@ class UserEmailServiceTest {
         assertThat(saved.getValue().getCodeHash()).isEqualTo(sha256(code));
         assertThat(saved.getValue().getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
         assertThat(saved.getValue().getAttempts()).isZero();
-        verify(users, never()).save(any());
+        verify(users, never()).updateEmail(any(), any());
     }
 
     @Test
@@ -140,8 +145,8 @@ class UserEmailServiceTest {
 
         service.requestCode("jdoe", "new@zas.admin.ch");
 
-        assertThat(user.getEmail()).isNull();
-        verify(users).save(user);
+        verify(users).updateEmail("u1", null);
+        verify(users, never()).save(any());
     }
 
     @Test
@@ -178,24 +183,42 @@ class UserEmailServiceTest {
     }
 
     @Test
+    void requestCode_afterAConsumedCode_keepsTheResendDelay() {
+        var consumed = verification(NOW.plusSeconds(600));
+        consumed.setCodeHash(null);
+        consumed.setSentAt(NOW.minusSeconds(30));
+        when(verifications.findById("u1")).thenReturn(Optional.of(consumed));
+
+        assertStatus(() -> service.requestCode("jdoe", "a@zas.admin.ch"), HttpStatus.TOO_MANY_REQUESTS);
+        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void requestCode_unknownUser_isNotFound() {
+        assertStatus(() -> service.requestCode("nobody", "a@zas.admin.ch"), HttpStatus.NOT_FOUND);
+    }
+
+    @Test
     void requestCode_smtpFailure_isBadGatewayAndNothingIsStored() {
         user.setEmail("old@zas.admin.ch");
         doThrow(new MailSendException("relais injoignable")).when(mailSender).send(any(SimpleMailMessage.class));
 
         assertStatus(() -> service.requestCode("jdoe", "a@zas.admin.ch"), HttpStatus.BAD_GATEWAY);
         verify(verifications, never()).save(any());
-        assertThat(user.getEmail()).isEqualTo("old@zas.admin.ch");
+        verify(users, never()).updateEmail(any(), any());
     }
 
     @Test
-    void verify_rightCode_validatesTheAddress() {
+    void verify_rightCode_validatesTheAddressAndConsumesTheCode() {
         var verification = verification(NOW.plusSeconds(60));
         when(verifications.findById("u1")).thenReturn(Optional.of(verification));
 
         assertThat(service.verify("jdoe", " 123456 ")).isEqualTo(new EmailStatus("h.dambrosio@zas.admin.ch", true, false));
-        assertThat(user.getEmail()).isEqualTo("h.dambrosio@zas.admin.ch");
-        verify(users).save(user);
-        verify(verifications).delete(verification);
+        verify(users).updateEmail("u1", "h.dambrosio@zas.admin.ch");
+        verify(users, never()).save(any());
+        assertThat(verification.getCodeHash()).isNull();
+        verify(verifications).save(verification);
+        assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
     }
 
     @Test
@@ -204,28 +227,30 @@ class UserEmailServiceTest {
     }
 
     @Test
-    void verify_expiredCode_isBadRequestAndRemoved() {
+    void verify_expiredCode_isBadRequestAndConsumed() {
         var verification = verification(NOW);
         when(verifications.findById("u1")).thenReturn(Optional.of(verification));
 
         assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
-        verify(verifications).delete(verification);
-        assertThat(user.getEmail()).isNull();
+        assertThat(verification.getCodeHash()).isNull();
+        verify(verifications).save(verification);
+        verify(users, never()).updateEmail(any(), any());
     }
 
     @Test
-    void verify_wrongCode_countsAttempts_andTheLastOneRemovesTheCode() {
+    void verify_wrongCode_countsAttempts_andTheLastOneConsumesTheCode() {
         var verification = verification(NOW.plusSeconds(60));
         when(verifications.findById("u1")).thenReturn(Optional.of(verification));
 
         assertStatus(() -> service.verify("jdoe", "000000"), HttpStatus.BAD_REQUEST);
         assertStatus(() -> service.verify("jdoe", "000001"), HttpStatus.BAD_REQUEST);
         assertThat(verification.getAttempts()).isEqualTo(2);
-        verify(verifications, never()).delete(any());
+        assertThat(verification.getCodeHash()).isNotNull();
 
         assertStatus(() -> service.verify("jdoe", "000002"), HttpStatus.TOO_MANY_REQUESTS);
-        verify(verifications).delete(verification);
-        assertThat(user.getEmail()).isNull();
+        assertThat(verification.getCodeHash()).isNull();
+        assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
+        verify(users, never()).updateEmail(any(), any());
     }
 
     private static EmailVerificationEntity verification(Instant expiresAt) {

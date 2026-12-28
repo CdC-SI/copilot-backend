@@ -122,7 +122,8 @@ public class UserController {
         if (DossierAccess.granted(authentication)) {
             features.add(DossierAccess.FEATURE);
         }
-        if (profile.status() == UserStatus.ACTIVE && userEmailService.enabled()) {
+        if (profile.status() == UserStatus.ACTIVE && profile.roles() != null
+                && profile.roles().contains(Role.USER.name()) && userEmailService.enabled()) {
             features.add(MAIL_FEATURE);
         }
         return ResponseEntity.ok(profile.withFeatures(features));

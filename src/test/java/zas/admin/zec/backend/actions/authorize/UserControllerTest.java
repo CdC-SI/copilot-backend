@@ -88,7 +88,7 @@ class UserControllerTest {
                 .andExpect(jsonPath("$.features[0]").value("DOSSIER"));
     }
 
-    /** F25a : l'envoi de mails, s'il est activé, est annoncé aux seuls utilisateurs actifs. */
+    /** F25a : l'envoi de mails, s'il est activé, est annoncé aux seuls utilisateurs actifs ayant le rôle USER. */
     @Test
     void authenticated_mailEnabled_hasMailFeatureForActiveUsersOnly() throws Exception {
         when(userEmailService.enabled()).thenReturn(true);
@@ -96,10 +96,14 @@ class UserControllerTest {
                 new User("jdoe", "Jane", "Doe", UserStatus.ACTIVE, List.of(Role.USER), List.of(), false));
         when(userService.getByUsername("ext")).thenReturn(
                 new User("ext", "Max", "Muster", UserStatus.PENDING_ACTIVATION, List.of(Role.USER), List.of(), false));
+        when(userService.getByUsername("adm")).thenReturn(
+                new User("adm", "Ada", "Admin", UserStatus.ACTIVE, List.of(Role.ADMIN), List.of(), false));
 
         mvc.perform(get("/api/users/authenticated").principal(zasUser()))
                 .andExpect(jsonPath("$.features[0]").value("MAIL"));
         mvc.perform(get("/api/users/authenticated").principal(new TestingAuthenticationToken("ext", null)))
+                .andExpect(jsonPath("$.features").isEmpty());
+        mvc.perform(get("/api/users/authenticated").principal(new TestingAuthenticationToken("adm", null)))
                 .andExpect(jsonPath("$.features").isEmpty());
     }
 

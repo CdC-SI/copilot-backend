@@ -23,8 +23,8 @@ public class EmailVerificationEntity {
     @Column(name = "email", nullable = false)
     private String email;
 
-    /** Empreinte SHA-256 (hexadécimal) du code. */
-    @Column(name = "code_hash", nullable = false)
+    /** Empreinte SHA-256 (hexadécimal) du code ; {@code null} une fois le code consommé. */
+    @Column(name = "code_hash")
     private String codeHash;
 
     @Column(name = "sent_at", nullable = false)

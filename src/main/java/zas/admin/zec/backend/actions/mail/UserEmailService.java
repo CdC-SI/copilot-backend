@@ -94,20 +94,22 @@ public class UserEmailService {
             return new EmailStatus(user.getEmail(), true, false);
         }
         return verifications.findById(user.getUuid())
-                .filter(verification -> verification.getExpiresAt().isAfter(clock.instant()))
+                .filter(verification -> verification.getCodeHash() != null
+                        && verification.getExpiresAt().isAfter(clock.instant()))
                 .map(verification -> new EmailStatus(verification.getEmail(), false, true))
                 .orElseGet(() -> new EmailStatus(suggestion(user), false, false));
     }
 
     /**
      * Envoie un code de validation à l'adresse (400 si invalide ou hors des domaines autorisés, 409 si déjà validée,
-     * 429 avant le délai de renvoi, 502 si l'envoi échoue). L'adresse validée précédente est retirée.
+     * 429 avant le délai de renvoi, 502 si l'envoi échoue). L'adresse validée précédente est retirée. Les demandes d'un
+     * même utilisateur sont sérialisées par le verrou de son compte.
      */
     @Transactional
     public EmailStatus requestCode(String username, String rawEmail) {
         requireEnabled();
         var email = address(rawEmail);
-        var user = user(username);
+        var user = lockedUser(username);
         if (email.equals(user.getEmail())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Adresse déjà validée");
         }
@@ -130,40 +132,46 @@ public class UserEmailService {
         verification.setAttempts(0);
         verifications.save(verification);
         if (user.getEmail() != null) {
-            user.setEmail(null);
-            users.save(user);
+            users.updateEmail(user.getUuid(), null);
         }
         return new EmailStatus(email, false, true);
     }
 
     /**
      * Valide l'adresse en attente avec le code reçu (400 si aucun code, code expiré ou faux ; 429 au dernier essai
-     * manqué : il faut alors demander un nouveau code).
+     * manqué : il faut alors demander un nouveau code). Un code consommé est effacé, mais pas sa date d'envoi : le
+     * délai de renvoi reste appliqué.
      */
     @Transactional(noRollbackFor = ResponseStatusException.class)
     public EmailStatus verify(String username, String code) {
         requireEnabled();
-        var user = user(username);
-        var verification = verifications.findById(user.getUuid()).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.BAD_REQUEST, "Aucun code en attente : demandez un nouveau code"));
+        var user = lockedUser(username);
+        var verification = verifications.findById(user.getUuid())
+                .filter(pending -> pending.getCodeHash() != null)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Aucun code en attente : demandez un nouveau code"));
         if (!verification.getExpiresAt().isAfter(clock.instant())) {
-            verifications.delete(verification);
+            consume(verification);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Code expiré : demandez un nouveau code");
         }
         if (!MessageDigest.isEqual(hash(code.strip()).getBytes(StandardCharsets.US_ASCII),
                 verification.getCodeHash().getBytes(StandardCharsets.US_ASCII))) {
             verification.setAttempts(verification.getAttempts() + 1);
             if (verification.getAttempts() >= properties.verification().maxAttempts()) {
-                verifications.delete(verification);
+                consume(verification);
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Trop d'essais : demandez un nouveau code");
             }
             verifications.save(verification);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Code incorrect");
         }
-        user.setEmail(verification.getEmail());
-        users.save(user);
-        verifications.delete(verification);
-        return new EmailStatus(user.getEmail(), true, false);
+        consume(verification);
+        users.updateEmail(user.getUuid(), verification.getEmail());
+        return new EmailStatus(verification.getEmail(), true, false);
+    }
+
+    private void consume(EmailVerificationEntity verification) {
+        verification.setCodeHash(null);
+        verifications.save(verification);
     }
 
     private void send(String email, String code) {
@@ -211,6 +219,11 @@ public class UserEmailService {
 
     private UserEntity user(String username) {
         return users.findByUsername(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur inconnu"));
+    }
+
+    private UserEntity lockedUser(String username) {
+        return users.findByUsernameForUpdate(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur inconnu"));
     }
 

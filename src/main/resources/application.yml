@@ -62,6 +62,11 @@ spring:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:25}
     protocol: smtp
+    # Délais SMTP finis (ms) : un relais muet ne bloque ni la requête ni sa connexion à la base (code F25a).
+    properties:
+      mail.smtp.connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:10000}
+      mail.smtp.timeout: ${MAIL_TIMEOUT:10000}
+      mail.smtp.writetimeout: ${MAIL_WRITE_TIMEOUT:10000}
   h2:
     console:
       enabled: true
