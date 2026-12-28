@@ -153,7 +153,9 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   (`GET /api/translation/source-languages`) pour l'aide ; purement informative, sans effet sur les outils de traduction.
 - **Adresse mail de l'utilisateur** (F25a, `actions/mail`, `zia.mail.*`) : validée par un code à 6 chiffres envoyé
   par SMTP (`/api/users/me/email`, `POST …/verify`) ; seule une adresse validée est stockée (`users.email`), le code
-  en attente l'est haché (`email_verification`). Feature `MAIL` si le mail est activé et l'utilisateur actif.
+  en attente l'est haché (`email_verification`, purgée chaque jour). `users.email` n'est modifiée que par
+  `UserRepository.updateEmail` (colonne `updatable = false`). Erreurs `UserEmailException` : code court dans `MESSAGE`
+  (`EMAIL_INVALID`, `CODE_EXPIRED`…). Feature `MAIL` si le mail est activé et l'utilisateur actif avec le rôle USER.
 
 ## Bonnes pratiques
 

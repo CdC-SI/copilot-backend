@@ -1,8 +1,6 @@
 package zas.admin.zec.backend.actions.mail;
 
 import ch.admin.zas.jweb.securityevents.core.utils.OPDOOperation;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -13,15 +11,18 @@ import zas.admin.zec.backend.tools.SecurityLogging;
 
 import java.util.List;
 
-/** Adresse mail de l'utilisateur courant (F25a) ; 404 si l'envoi de mails est désactivé. */
+/**
+ * Adresse mail de l'utilisateur courant (F25a) ; 404 si l'envoi de mails est désactivé. Les corps ne sont pas validés
+ * ici : le service contrôle d'abord que l'envoi est activé, puis les valeurs (erreurs {@link UserEmailException}).
+ */
 @RestController
 @RequestMapping("/api/users/me/email")
 @RequireUser
 public class UserEmailController {
 
-    public record EmailRequest(@NotBlank(message = "L'adresse mail est obligatoire") String email) {}
+    public record EmailRequest(String email) {}
 
-    public record CodeRequest(@NotBlank(message = "Le code est obligatoire") String code) {}
+    public record CodeRequest(String code) {}
 
     private final UserEmailService service;
     private final SecurityLogging securityLogging;
@@ -41,12 +42,12 @@ public class UserEmailController {
     /** Envoie un code de validation à l'adresse. */
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public EmailStatus requestCode(@RequestBody @Valid EmailRequest request, Authentication authentication) {
+    public EmailStatus requestCode(@RequestBody EmailRequest request, Authentication authentication) {
         return service.requestCode(authentication.getName(), request.email());
     }
 
     @PostMapping("/verify")
-    public EmailStatus verify(@RequestBody @Valid CodeRequest request, Authentication authentication) {
+    public EmailStatus verify(@RequestBody CodeRequest request, Authentication authentication) {
         var status = service.verify(authentication.getName(), request.code());
         log("Validation de l'adresse mail de l'utilisateur", OPDOOperation.REGISTRATION, status);
         return status;

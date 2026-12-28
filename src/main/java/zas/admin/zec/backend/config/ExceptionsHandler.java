@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import zas.admin.zec.backend.actions.artifact.ArtifactException;
 import zas.admin.zec.backend.actions.converse.ConversationConflictException;
 import zas.admin.zec.backend.actions.dossier.DossierException;
+import zas.admin.zec.backend.actions.mail.UserEmailException;
 import zas.admin.zec.backend.actions.task.TaskException;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
 
@@ -104,6 +105,12 @@ public class ExceptionsHandler {
         // Content-Type explicite : la requête d'export accepte le fichier (DOCX, PDF), pas le JSON de l'erreur.
         return ResponseEntity.status(e.getStatus()).contentType(MediaType.APPLICATION_JSON)
                 .body(body(e.getStatus(), e.getMessage(), request, null));
+    }
+
+    @ExceptionHandler(UserEmailException.class)
+    public ResponseEntity<Map<String, Object>> handleUserEmailException(HttpServletRequest request, UserEmailException e) {
+        log.debug("Adresse mail ({}) : {} {}", e.getStatus().value(), e.getMessage(), request.getRequestURI());
+        return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
     }
 
     private static String joinMessages(Collection<? extends MessageSourceResolvable> errors) {

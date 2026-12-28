@@ -7,7 +7,6 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.server.ResponseStatusException;
 import zas.admin.zec.backend.actions.mail.UserEmailService.EmailStatus;
 import zas.admin.zec.backend.config.ExceptionsHandler;
 import zas.admin.zec.backend.tools.SecurityLogging;
@@ -62,13 +61,15 @@ class UserEmailControllerTest {
                 .andExpect(jsonPath("$.pending").value(true));
     }
 
+    /** Le service contrôle l'activation avant le corps : un corps vide, mail désactivé, donne 404 et non 400. */
     @Test
-    void requestCode_blankAddress_returns400() throws Exception {
+    void requestCode_disabled_isNotFoundEvenWithABlankAddress() throws Exception {
+        when(service.requestCode("jdoe", " ")).thenThrow(new UserEmailException(HttpStatus.NOT_FOUND, "MAIL_DISABLED"));
+
         mvc.perform(post("/api/users/me/email").principal(JDOE).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\" \"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.MESSAGE").value("L'adresse mail est obligatoire"));
-        verify(service, never()).requestCode(anyString(), anyString());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.MESSAGE").value("MAIL_DISABLED"));
     }
 
     @Test
@@ -85,11 +86,12 @@ class UserEmailControllerTest {
     @Test
     void verify_wrongCode_keepsTheServiceStatus() throws Exception {
         when(service.verify("jdoe", "000000"))
-                .thenThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Trop d'essais"));
+                .thenThrow(new UserEmailException(HttpStatus.TOO_MANY_REQUESTS, "CODE_ATTEMPTS_EXCEEDED"));
 
         mvc.perform(post("/api/users/me/email/verify").principal(JDOE).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"000000\"}"))
-                .andExpect(status().isTooManyRequests());
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.MESSAGE").value("CODE_ATTEMPTS_EXCEEDED"));
         verify(securityLogging, never()).log(anyString(), any(), anyList());
     }
 }

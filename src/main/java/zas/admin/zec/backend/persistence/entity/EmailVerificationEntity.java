@@ -9,7 +9,7 @@ import lombok.Setter;
 
 import java.time.Instant;
 
-/** Code de validation d'adresse mail en attente (F25a), un par utilisateur. */
+/** Dernière demande de validation d'adresse mail (F25a), une par utilisateur. */
 @Getter
 @Setter
 @Entity
@@ -20,7 +20,8 @@ public class EmailVerificationEntity {
     @Column(name = "user_uuid")
     private String userUuid;
 
-    @Column(name = "email", nullable = false)
+    /** Adresse à valider ; {@code null} une fois le code consommé. */
+    @Column(name = "email")
     private String email;
 
     /** Empreinte SHA-256 (hexadécimal) du code ; {@code null} une fois le code consommé. */

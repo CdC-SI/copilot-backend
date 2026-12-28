@@ -7,7 +7,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.web.server.ResponseStatusException;
 import zas.admin.zec.backend.actions.mail.UserEmailService.EmailStatus;
 import zas.admin.zec.backend.config.properties.ZiaMailProperties;
 import zas.admin.zec.backend.persistence.entity.EmailVerificationEntity;
@@ -166,6 +165,26 @@ class UserEmailServiceTest {
         verify(mailSender, never()).send(any(SimpleMailMessage.class));
     }
 
+    /** Le domaine est contrôlé sur la boîte analysée : ni nom affiché, ni forme <…> qui masquerait un autre domaine. */
+    @Test
+    void requestCode_onlyABareMailboxIsAccepted() {
+        assertError(() -> service.requestCode("jdoe", "<user@outside.example>@zas.admin.ch"), HttpStatus.BAD_REQUEST,
+                "EMAIL_INVALID");
+        assertError(() -> service.requestCode("jdoe", "Jean <jean@zas.admin.ch>"), HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
+        assertError(() -> service.requestCode("jdoe", "jdoe@gmail.com"), HttpStatus.BAD_REQUEST, "EMAIL_DOMAIN_NOT_ALLOWED");
+        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void requestCode_addressLongerThan320Characters_isRejected() {
+        var local = "a".repeat(64);
+        var domain = "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(63) + "." + "e".repeat(51) + ".zas.admin.ch";
+        assertThat((local + domain).length()).isGreaterThan(320);
+
+        assertError(() -> service.requestCode("jdoe", local + domain), HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
+        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+    }
+
     @Test
     void requestCode_beforeTheResendDelay_isTooManyRequests_thenAllowed() {
         var previous = verification(NOW.plusSeconds(600));
@@ -217,13 +236,25 @@ class UserEmailServiceTest {
         verify(users).updateEmail("u1", "h.dambrosio@zas.admin.ch");
         verify(users, never()).save(any());
         assertThat(verification.getCodeHash()).isNull();
+        assertThat(verification.getEmail()).isNull();
+        assertThat(verification.getSentAt()).isNotNull();
         verify(verifications).save(verification);
         assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
     }
 
     @Test
     void verify_withoutPendingCode_isBadRequest() {
-        assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
+        assertError(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST, "CODE_NONE");
+    }
+
+    @Test
+    void verify_blankCode_isBadRequestWithoutCountingAnAttempt() {
+        var verification = verification(NOW.plusSeconds(60));
+        when(verifications.findById("u1")).thenReturn(Optional.of(verification));
+
+        assertError(() -> service.verify("jdoe", " "), HttpStatus.BAD_REQUEST, "CODE_INVALID");
+        assertError(() -> service.verify("jdoe", null), HttpStatus.BAD_REQUEST, "CODE_INVALID");
+        assertThat(verification.getAttempts()).isZero();
     }
 
     @Test
@@ -231,8 +262,9 @@ class UserEmailServiceTest {
         var verification = verification(NOW);
         when(verifications.findById("u1")).thenReturn(Optional.of(verification));
 
-        assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
+        assertError(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST, "CODE_EXPIRED");
         assertThat(verification.getCodeHash()).isNull();
+        assertThat(verification.getEmail()).isNull();
         verify(verifications).save(verification);
         verify(users, never()).updateEmail(any(), any());
     }
@@ -247,10 +279,20 @@ class UserEmailServiceTest {
         assertThat(verification.getAttempts()).isEqualTo(2);
         assertThat(verification.getCodeHash()).isNotNull();
 
-        assertStatus(() -> service.verify("jdoe", "000002"), HttpStatus.TOO_MANY_REQUESTS);
+        assertError(() -> service.verify("jdoe", "000002"), HttpStatus.TOO_MANY_REQUESTS, "CODE_ATTEMPTS_EXCEEDED");
         assertThat(verification.getCodeHash()).isNull();
+        assertThat(verification.getEmail()).isNull();
         assertStatus(() -> service.verify("jdoe", "123456"), HttpStatus.BAD_REQUEST);
         verify(users, never()).updateEmail(any(), any());
+    }
+
+    @Test
+    void purge_deletesFinishedRequestsOnceTheResendDelayIsOver() {
+        when(verifications.deleteFinished(NOW.minusSeconds(60), NOW)).thenReturn(2);
+
+        service.purge();
+
+        verify(verifications).deleteFinished(NOW.minusSeconds(60), NOW);
     }
 
     private static EmailVerificationEntity verification(Instant expiresAt) {
@@ -273,7 +315,14 @@ class UserEmailServiceTest {
     }
 
     private static void assertStatus(Runnable call, HttpStatus status) {
-        assertThatThrownBy(call::run).isInstanceOfSatisfying(ResponseStatusException.class,
-                e -> assertThat(e.getStatusCode()).isEqualTo(status));
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(UserEmailException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(status));
+    }
+
+    private static void assertError(Runnable call, HttpStatus status, String code) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(UserEmailException.class, e -> {
+            assertThat(e.getStatus()).isEqualTo(status);
+            assertThat(e.getMessage()).isEqualTo(code);
+        });
     }
 }

@@ -8,9 +8,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 import zas.admin.zec.backend.config.properties.ZiaMailProperties;
 import zas.admin.zec.backend.persistence.entity.EmailVerificationEntity;
 import zas.admin.zec.backend.persistence.entity.UserEntity;
@@ -44,6 +44,8 @@ public class UserEmailService {
      */
     public record EmailStatus(String email, boolean verified, boolean pending) {}
 
+    /** Longueur maximale d'une adresse (colonnes {@code VARCHAR(320)}). */
+    private static final int MAX_EMAIL_LENGTH = 320;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SUBJECT = "ZIA : code de validation / Bestätigungscode / codice di conferma";
     private static final String BODY = """
@@ -111,13 +113,12 @@ public class UserEmailService {
         var email = address(rawEmail);
         var user = lockedUser(username);
         if (email.equals(user.getEmail())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Adresse déjà validée");
+            throw new UserEmailException(HttpStatus.CONFLICT, "EMAIL_ALREADY_VERIFIED");
         }
         var now = clock.instant();
         var previous = verifications.findById(user.getUuid());
         if (previous.isPresent() && previous.get().getSentAt().plus(properties.verification().resendDelay()).isAfter(now)) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    "Un code vient d'être envoyé : patientez avant d'en demander un nouveau");
+            throw new UserEmailException(HttpStatus.TOO_MANY_REQUESTS, "CODE_RESEND_DELAY");
         }
 
         var code = "%06d".formatted(RANDOM.nextInt(1_000_000));
@@ -139,38 +140,57 @@ public class UserEmailService {
 
     /**
      * Valide l'adresse en attente avec le code reçu (400 si aucun code, code expiré ou faux ; 429 au dernier essai
-     * manqué : il faut alors demander un nouveau code). Un code consommé est effacé, mais pas sa date d'envoi : le
-     * délai de renvoi reste appliqué.
+     * manqué : il faut alors demander un nouveau code). Un code consommé est effacé avec son adresse, mais pas sa date
+     * d'envoi : le délai de renvoi reste appliqué.
      */
-    @Transactional(noRollbackFor = ResponseStatusException.class)
+    @Transactional(noRollbackFor = UserEmailException.class)
     public EmailStatus verify(String username, String code) {
         requireEnabled();
+        if (code == null || code.isBlank()) {
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_INVALID");
+        }
         var user = lockedUser(username);
         var verification = verifications.findById(user.getUuid())
                 .filter(pending -> pending.getCodeHash() != null)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Aucun code en attente : demandez un nouveau code"));
+                .orElseThrow(() -> new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_NONE"));
         if (!verification.getExpiresAt().isAfter(clock.instant())) {
             consume(verification);
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Code expiré : demandez un nouveau code");
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_EXPIRED");
         }
         if (!MessageDigest.isEqual(hash(code.strip()).getBytes(StandardCharsets.US_ASCII),
                 verification.getCodeHash().getBytes(StandardCharsets.US_ASCII))) {
             verification.setAttempts(verification.getAttempts() + 1);
             if (verification.getAttempts() >= properties.verification().maxAttempts()) {
                 consume(verification);
-                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Trop d'essais : demandez un nouveau code");
+                throw new UserEmailException(HttpStatus.TOO_MANY_REQUESTS, "CODE_ATTEMPTS_EXCEEDED");
             }
             verifications.save(verification);
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Code incorrect");
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_INVALID");
         }
+        var email = verification.getEmail();
         consume(verification);
-        users.updateEmail(user.getUuid(), verification.getEmail());
-        return new EmailStatus(verification.getEmail(), true, false);
+        users.updateEmail(user.getUuid(), email);
+        return new EmailStatus(email, true, false);
     }
 
+    /**
+     * Purge quotidienne des demandes dont le délai de renvoi est écoulé et dont le code est consommé ou expiré
+     * (demandes abandonnées comprises) : aucune adresse en attente n'est conservée au-delà.
+     */
+    @Scheduled(cron = "${zia.mail.verification.purge-cron:0 30 0 * * *}")
+    @Transactional
+    public void purge() {
+        var now = clock.instant();
+        var purged = verifications.deleteFinished(now.minus(properties.verification().resendDelay()), now);
+        if (purged > 0) {
+            log.info("{} demande(s) de validation d'adresse purgée(s)", purged);
+        }
+    }
+
+    /** Code consommé : le code et l'adresse sont effacés, la date d'envoi reste pour le délai de renvoi. */
     private void consume(EmailVerificationEntity verification) {
         verification.setCodeHash(null);
+        verification.setEmail(null);
         verifications.save(verification);
     }
 
@@ -184,23 +204,35 @@ public class UserEmailService {
             mailSender.send(message);
         } catch (MailException e) {
             log.warn("Envoi du code de validation d'adresse impossible ({})", e.getClass().getSimpleName());
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Envoi du code impossible, réessayez plus tard");
+            throw new UserEmailException(HttpStatus.BAD_GATEWAY, "MAIL_SEND_FAILED");
         }
     }
 
+    /**
+     * Adresse normalisée (minuscules) : une seule boîte, sans nom affiché ni forme {@code <…>}, de 320 caractères au
+     * plus et dans un domaine autorisé. Le domaine est contrôlé sur la boîte analysée, qui est aussi celle utilisée.
+     */
     private String address(String rawEmail) {
         var email = rawEmail == null ? "" : rawEmail.strip().toLowerCase(Locale.ROOT);
+        if (email.isEmpty() || email.length() > MAX_EMAIL_LENGTH) {
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
+        }
+        String mailbox;
         try {
-            new InternetAddress(email, true).validate();
+            var parsed = new InternetAddress(email, true);
+            parsed.validate();
+            mailbox = parsed.getAddress();
+            if (parsed.getPersonal() != null || !email.equals(mailbox)) {
+                throw new AddressException("Nom affiché ou forme <adresse> refusés", email);
+            }
         } catch (AddressException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Adresse mail invalide");
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
         }
-        var at = email.lastIndexOf('@');
-        if (at < 1 || !properties.allowedDomains().contains(email.substring(at + 1))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Domaine non autorisé (domaines acceptés : " + String.join(", ", properties.allowedDomains()) + ")");
+        var at = mailbox.lastIndexOf('@');
+        if (at < 1 || !properties.allowedDomains().contains(mailbox.substring(at + 1))) {
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_DOMAIN_NOT_ALLOWED");
         }
-        return email;
+        return mailbox;
     }
 
     private String suggestion(UserEntity user) {
@@ -219,17 +251,17 @@ public class UserEmailService {
 
     private UserEntity user(String username) {
         return users.findByUsername(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur inconnu"));
+                .orElseThrow(() -> new UserEmailException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND"));
     }
 
     private UserEntity lockedUser(String username) {
         return users.findByUsernameForUpdate(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur inconnu"));
+                .orElseThrow(() -> new UserEmailException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND"));
     }
 
     private void requireEnabled() {
         if (!enabled()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Envoi de mails désactivé");
+            throw new UserEmailException(HttpStatus.NOT_FOUND, "MAIL_DISABLED");
         }
     }
 
