@@ -10,6 +10,7 @@ import zas.admin.zec.backend.actions.analyze.model.FeedbackReportConfig;
 import zas.admin.zec.backend.config.security.RequireAdmin;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 
 import java.util.List;
 
@@ -27,17 +28,19 @@ public class FeedbackKPIController {
     }
 
     @GetMapping("/stats")
-    public Stats stats(@RequestParam(value = "range", required = false) String range) {
-        return svc.stats(range);
+    public Stats stats(@RequestParam(value = "range", required = false) String range,
+                       @RequestParam(value = "type", defaultValue = "ANSWER") FeedbackType type) {
+        return svc.stats(range, type);
     }
 
     @GetMapping("/messages")
     public List<MessageFeedback> listMessages(@RequestParam(value = "range", required = false) String range,
                                               @RequestParam(value = "includeDetails", defaultValue = "false") boolean includeDetails,
                                               @RequestParam(value = "status", required = false) FeedbackStatus status,
-                                              @RequestParam(value = "category", required = false) FeedbackCategory category) {
+                                              @RequestParam(value = "category", required = false) FeedbackCategory category,
+                                              @RequestParam(value = "type", defaultValue = "ANSWER") FeedbackType type) {
 
-        return svc.listMessages(range, includeDetails, status, category);
+        return svc.listMessages(range, includeDetails, status, category, type);
     }
 
     @GetMapping("/sources")

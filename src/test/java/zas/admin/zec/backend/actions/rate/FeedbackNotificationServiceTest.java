@@ -15,8 +15,10 @@ import zas.admin.zec.backend.actions.analyze.FeedbackReportService.FeedbackRepor
 import zas.admin.zec.backend.actions.analyze.FeedbackReportService.PendingItem;
 import zas.admin.zec.backend.config.properties.FeedbackMailProperties;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 import zas.admin.zec.backend.persistence.entity.MessageFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity;
+import zas.admin.zec.backend.persistence.entity.TranslationErrorType;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -87,6 +89,42 @@ class FeedbackNotificationServiceTest {
 
         var body = sentMessage().getContent().toString();
         assertThat(body).contains("Message", "non renseignée").doesNotContain("Document");
+    }
+
+    @Test
+    void notifyNegativeFeedback_translationError_isLabelledAndDescribesTheError() throws Exception {
+        var feedback = new MessageFeedbackEntity();
+        feedback.setUserUuid("user-1");
+        feedback.setConversationUuid("conv-1");
+        feedback.setMessageUuid("msg-1");
+        feedback.setFeedbackType(FeedbackType.TRANSLATION);
+        feedback.setSegment("impuissance");
+        feedback.setErrorType(TranslationErrorType.TERMINOLOGY);
+        feedback.setCorrection("<i>impotent</i>");
+        feedback.setTimestamp(LocalDateTime.of(2026, 3, 1, 10, 0));
+
+        service(properties(true, List.of("mod@zas.ch"))).notifyNegativeFeedback(feedback);
+
+        var body = sentMessage().getContent().toString();
+        assertThat(body)
+                .contains("<td>Traduction</td>", "«impuissance»", "TERMINOLOGY", "&lt;i&gt;impotent&lt;/i&gt;")
+                .doesNotContain("<i>impotent</i>");
+    }
+
+    @Test
+    void notifyNegativeFeedback_answerPassage_showsTheSelectedPassage() throws Exception {
+        var feedback = new MessageFeedbackEntity();
+        feedback.setUserUuid("user-1");
+        feedback.setConversationUuid("conv-1");
+        feedback.setMessageUuid("msg-1");
+        feedback.setSegment("dès 2025");
+        feedback.setTimestamp(LocalDateTime.of(2026, 3, 1, 10, 0));
+
+        service(properties(true, List.of("mod@zas.ch"))).notifyNegativeFeedback(feedback);
+
+        assertThat(sentMessage().getContent().toString())
+                .contains("<td>Message</td>", "«dès 2025»")
+                .doesNotContain("Type d'erreur", "Correction proposée");
     }
 
     @Test

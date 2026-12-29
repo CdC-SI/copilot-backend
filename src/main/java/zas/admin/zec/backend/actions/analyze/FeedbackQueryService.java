@@ -8,6 +8,7 @@ import zas.admin.zec.backend.actions.converse.ConversationService;
 import zas.admin.zec.backend.actions.converse.Source;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 import zas.admin.zec.backend.persistence.entity.MessageFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity;
 import zas.admin.zec.backend.persistence.repository.MessageFeedbackRepository;
@@ -16,7 +17,6 @@ import zas.admin.zec.backend.persistence.repository.SourceFeedbackRepository;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -49,13 +49,11 @@ public class FeedbackQueryService {
         return new TimeWindow(start, end);
     }
 
-    public List<MessageFeedback> listMessages(String range, boolean includeDetails, FeedbackStatus status, FeedbackCategory category) {
+    public List<MessageFeedback> listMessages(String range, boolean includeDetails, FeedbackStatus status,
+                                              FeedbackCategory category, FeedbackType type) {
         TimeWindow w = window(range);
-        return msgRepo.findByTimestampBetween(w.start(), w.end())
+        return msgRepo.search(type, w.start(), w.end(), status, category)
                 .stream()
-                .filter(m -> status == null || m.getStatus() == status)
-                .filter(m -> category == null || m.getCategory() == category)
-                .sorted(Comparator.comparing(MessageFeedbackEntity::getTimestamp).reversed())
                 .map(m -> toMessageDTO(m, includeDetails))
                 .toList();
     }
@@ -69,18 +67,20 @@ public class FeedbackQueryService {
                 .toList();
     }
 
-    public Stats stats(String range) {
+    /** Chiffres d'un type de feedback ; les feedbacks de source ne comptent qu'avec les réponses (ANSWER). */
+    public Stats stats(String range, FeedbackType type) {
         TimeWindow w = window(range);
-        long total = msgRepo.countByTimestampBetween(w.start(), w.end());
-        long positive = msgRepo.countByTimestampBetweenAndScore(w.start(), w.end(), 1);
-        long negative = msgRepo.countByTimestampBetweenAndScore(w.start(), w.end(), -1);
+        boolean answers = type == FeedbackType.ANSWER;
+        long total = msgRepo.countByFeedbackTypeAndTimestampBetween(type, w.start(), w.end());
+        long positive = msgRepo.countByFeedbackTypeAndTimestampBetweenAndScore(type, w.start(), w.end(), 1);
+        long negative = msgRepo.countByFeedbackTypeAndTimestampBetweenAndScore(type, w.start(), w.end(), -1);
         double rate = total == 0 ? 0d : (double) positive / (double) total;
 
-        var perDay = msgRepo.aggregatePerDay(w.start(), w.end()).stream()
+        var perDay = msgRepo.aggregatePerDay(type.name(), w.start(), w.end()).stream()
                 .map(r -> new PerDay(r.getDay().toString(), r.getPositive(), r.getNegative()))
                 .toList();
 
-        var topDocs = srcRepo.aggregateByDocument(w.start(), w.end(), PageRequest.of(0, 50)).stream()
+        var topDocs = !answers ? List.<ByDocument>of() : srcRepo.aggregateByDocument(w.start(), w.end(), PageRequest.of(0, 50)).stream()
                 .map(r -> {
                     String title = docCatalog.findById(r.getDocumentId())
                             .map(DocumentCatalogService.Doc::title)
@@ -91,13 +91,13 @@ public class FeedbackQueryService {
 
         var byStatus = Arrays.stream(FeedbackStatus.values())
                 .map(s -> new ByStatus(s,
-                        msgRepo.countByTimestampBetweenAndStatus(w.start(), w.end(), s)
-                                + srcRepo.countByTimestampBetweenAndStatus(w.start(), w.end(), s)))
+                        msgRepo.countByFeedbackTypeAndTimestampBetweenAndStatus(type, w.start(), w.end(), s)
+                                + (answers ? srcRepo.countByTimestampBetweenAndStatus(w.start(), w.end(), s) : 0)))
                 .toList();
 
-        var byCategory = Arrays.stream(FeedbackCategory.values())
+        var byCategory = !answers ? List.<ByCategory>of() : Arrays.stream(FeedbackCategory.values())
                 .map(c -> new ByCategory(c,
-                        msgRepo.countByTimestampBetweenAndCategory(w.start(), w.end(), c)
+                        msgRepo.countByFeedbackTypeAndTimestampBetweenAndCategory(type, w.start(), w.end(), c)
                                 + srcRepo.countByTimestampBetweenAndCategory(w.start(), w.end(), c)))
                 .toList();
 
@@ -131,7 +131,9 @@ public class FeedbackQueryService {
         return new MessageFeedback(
                 e.getId(), e.getUserUuid(), e.getConversationUuid(), e.getMessageUuid(),
                 e.getScore(), e.getComment(), e.getTimestamp().atZone(ZoneId.systemDefault()).toInstant(),
-                e.getQuestion(), e.getAnswer(), sources, e.getStatus(), e.getCategory()
+                e.getQuestion(), e.getAnswer(), sources, e.getStatus(), e.getCategory(),
+                e.getFeedbackType(), e.getSegment(), e.getSegmentOffset(), e.getSentence(), e.getErrorType(), e.getCorrection(),
+                e.getSourceLanguage(), e.getTargetLanguage(), e.getModel(), e.getPromptVersion()
         );
     }
 

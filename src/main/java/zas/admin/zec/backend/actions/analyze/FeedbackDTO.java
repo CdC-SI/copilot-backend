@@ -3,6 +3,8 @@ package zas.admin.zec.backend.actions.analyze;
 import zas.admin.zec.backend.actions.converse.Source;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
+import zas.admin.zec.backend.persistence.entity.TranslationErrorType;
 
 import java.time.Instant;
 import java.util.List;
@@ -23,7 +25,19 @@ public class FeedbackDTO {
             String answer,
             List<Source> sources,
             FeedbackStatus status,
-            FeedbackCategory category
+            FeedbackCategory category,
+
+            // passage and translation fields (null for a whole-answer feedback)
+            FeedbackType feedbackType,
+            String segment,
+            Integer segmentOffset, // position du passage dans sentence (départage les occurrences répétées)
+            String sentence,
+            TranslationErrorType errorType,
+            String correction,
+            String sourceLanguage,
+            String targetLanguage,
+            String model,
+            String promptVersion
     ) {}
 
     // --- Source feedback row ---

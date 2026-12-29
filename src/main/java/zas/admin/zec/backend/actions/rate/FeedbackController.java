@@ -1,5 +1,6 @@
 package zas.admin.zec.backend.actions.rate;
 
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -21,7 +22,14 @@ public class FeedbackController {
     }
 
     @PostMapping(params = "type=answer")
-    public ResponseEntity<Void> sendFeedback(@RequestBody Feedback feedback, Authentication authentication) {
+    public ResponseEntity<Void> sendFeedback(@Valid @RequestBody Feedback feedback, Authentication authentication) {
+        var userUuid = userService.getUuid(authentication.getName());
+        feedbackService.sendFeedback(userUuid, feedback);
+        return ResponseEntity.ok().build();
+    }
+
+    @PostMapping(params = "type=translation")
+    public ResponseEntity<Void> sendFeedback(@Valid @RequestBody TranslationFeedback feedback, Authentication authentication) {
         var userUuid = userService.getUuid(authentication.getName());
         feedbackService.sendFeedback(userUuid, feedback);
         return ResponseEntity.ok().build();
@@ -45,5 +53,10 @@ public class FeedbackController {
         var userUuid = userService.getUuid(authentication.getName());
         feedbackService.sendFeedback(userUuid, feedback);
         return ResponseEntity.ok().build();
+    }
+
+    @ExceptionHandler(TranslationNotFoundException.class)
+    public ResponseEntity<Void> handleNotFound(TranslationNotFoundException e) {
+        return ResponseEntity.notFound().build();
     }
 }

@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
+import zas.admin.zec.backend.actions.translate.PlainTextTranslator;
 import zas.admin.zec.backend.observability.CorrelationId;
 
 /**
@@ -28,10 +29,23 @@ public class TranslationClientConfig {
     @Bean
     public TranslationClient translationClient(ZiaProperties properties, ZiaTokenSupplier tokenSupplier,
                                                ObjectProvider<ObservationRegistry> observationRegistry) {
+        var polling = properties.translation().polling();
+        return new DefaultTranslationClient(webClient(properties, observationRegistry), tokenSupplier,
+                properties.tokenHeader(), polling.interval(), polling.timeout());
+    }
+
+    /** {@code /plain-text?verbose=true} (texte et métadonnées), que le starter ne sait pas encore appeler. */
+    @Bean
+    public PlainTextTranslator plainTextTranslator(ZiaProperties properties, ZiaTokenSupplier tokenSupplier,
+                                                   ObjectProvider<ObservationRegistry> observationRegistry) {
+        return new PlainTextTranslator(webClient(properties, observationRegistry), tokenSupplier, properties.tokenHeader());
+    }
+
+    private static WebClient webClient(ZiaProperties properties, ObjectProvider<ObservationRegistry> observationRegistry) {
         var httpClient = HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(properties.connectTimeout().toMillis()))
                 .responseTimeout(properties.readTimeout());
-        var webClient = WebClient.builder()
+        return WebClient.builder()
                 .baseUrl(properties.translationApiUrl())
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .codecs(codecs -> codecs.defaultCodecs()
@@ -39,8 +53,5 @@ public class TranslationClientConfig {
                 .observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
                 .filter(CorrelationId.webClientFilter())
                 .build();
-        var polling = properties.translation().polling();
-        return new DefaultTranslationClient(webClient, tokenSupplier, properties.tokenHeader(), polling.interval(),
-                polling.timeout());
     }
 }

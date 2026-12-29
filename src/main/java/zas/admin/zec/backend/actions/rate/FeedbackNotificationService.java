@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 import zas.admin.zec.backend.actions.analyze.FeedbackReportService.FeedbackReport;
 import zas.admin.zec.backend.config.properties.FeedbackMailProperties;
 import zas.admin.zec.backend.persistence.entity.AbstractFeedbackEntity;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
+import zas.admin.zec.backend.persistence.entity.MessageFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity;
 
 import java.io.StringWriter;
@@ -49,7 +51,7 @@ public class FeedbackNotificationService {
 
         try {
             Map<String, Object> model = new HashMap<>();
-            model.put("feedbackKind", feedback instanceof SourceFeedbackEntity ? "Source" : "Message");
+            model.put("feedbackKind", kind(feedback));
             model.put("category", feedback.getCategory());
             model.put("userUuid", feedback.getUserUuid());
             model.put("conversationUuid", feedback.getConversationUuid());
@@ -62,12 +64,24 @@ public class FeedbackNotificationService {
             if (feedback instanceof SourceFeedbackEntity source) {
                 model.put("documentId", source.getDocumentId());
             }
+            if (feedback instanceof MessageFeedbackEntity message) {
+                model.put("segment", message.getSegment());
+                model.put("errorType", message.getErrorType());
+                model.put("correction", message.getCorrection());
+            }
 
             String subject = properties.subjectPrefix() + " Nouveau feedback négatif";
             send(subject, NOTIFICATION_TEMPLATE, model);
         } catch (Exception e) {
             log.error("Échec de l'envoi de la notification de feedback négatif", e);
         }
+    }
+
+    private static String kind(AbstractFeedbackEntity feedback) {
+        if (feedback instanceof SourceFeedbackEntity) {
+            return "Source";
+        }
+        return feedback instanceof MessageFeedbackEntity m && m.getFeedbackType() == FeedbackType.TRANSLATION ? "Traduction" : "Message";
     }
 
     @Async("asyncExecutor")

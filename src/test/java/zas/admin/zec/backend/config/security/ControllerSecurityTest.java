@@ -545,6 +545,9 @@ class ControllerSecurityTest {
         list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=answer"), Access.AUTHENTICATED,
                 () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")
                         .param("type", "answer")));
+        list.add(new Endpoint(key(HttpMethod.POST, "/api/conversations/feedbacks", "type=translation"), Access.AUTHENTICATED,
+                () -> jsonRequest(HttpMethod.POST, "/api/conversations/feedbacks", "{\"conversationId\":\"c1\",\"messageId\":\"m1\",\"isPositive\":true}")
+                        .param("type", "translation")));
         list.add(new Endpoint(key(HttpMethod.GET, "/api/conversations/feedbacks", "conversationId", "messageId", "type=source"),
                 Access.EXPERT, () -> request(HttpMethod.GET, "/api/conversations/feedbacks")
                 .param("type", "source").param("conversationId", "c1").param("messageId", "m1")));

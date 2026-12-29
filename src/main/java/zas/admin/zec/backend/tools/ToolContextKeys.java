@@ -138,11 +138,15 @@ public final class ToolContextKeys {
      * @param lang    code langue (fr / de / it) pour le message localisé
      * @param args    arguments optionnels de formatage (ex. nom du tool pour {@link ChatStatus#TOOL_USE})
      */
-    @SuppressWarnings("unchecked")
     public static void emitStatus(Map<String, Object> context, ChatStatus status, String lang, Object... args) {
+        emit(context, new StatusToken(status, lang, args));
+    }
+
+    /** Émet un {@link Token} dans le sink de statut du contexte, si présent (mêmes règles que {@link #emitStatus}). */
+    @SuppressWarnings("unchecked")
+    public static void emit(Map<String, Object> context, Token token) {
         if (context.get(CTX_STATUS_SINK) instanceof Sinks.Many<?> rawSink) {
-            var sink = (Sinks.Many<Token>) rawSink;
-            sink.tryEmitNext(new StatusToken(status, lang, args));
+            ((Sinks.Many<Token>) rawSink).tryEmitNext(token);
         }
     }
 }

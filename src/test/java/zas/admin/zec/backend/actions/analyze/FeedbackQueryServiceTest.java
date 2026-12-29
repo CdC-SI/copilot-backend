@@ -7,6 +7,8 @@ import zas.admin.zec.backend.actions.converse.Source;
 import zas.admin.zec.backend.actions.converse.SourceType;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
+import zas.admin.zec.backend.persistence.entity.TranslationErrorType;
 import zas.admin.zec.backend.persistence.entity.MessageFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.SourceFeedbackEntity;
 import zas.admin.zec.backend.persistence.repository.MessageFeedbackRepository;
@@ -23,9 +25,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class FeedbackQueryServiceTest {
@@ -49,30 +53,24 @@ class FeedbackQueryServiceTest {
     }
 
     @Test
-    void listMessages_filtersByStatusAndCategoryAndSortsNewestFirst() {
-        var older = message(1L, 1, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, T0);
+    void listMessages_delegatesTypeStatusAndCategoryFiltersToTheQuery() {
         var newer = message(2L, -1, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, T0.plusHours(1));
-        var treated = message(3L, -1, FeedbackStatus.TREATED, FeedbackCategory.WRONG_ANSWER, T0);
-        var otherCategory = message(4L, -1, FeedbackStatus.NEW, FeedbackCategory.WRONG_SOURCE, T0);
-        when(msgRepo.findByTimestampBetween(any(), any())).thenReturn(List.of(older, newer, treated, otherCategory));
+        when(msgRepo.search(eq(FeedbackType.ANSWER), any(), any(), eq(FeedbackStatus.NEW), eq(FeedbackCategory.WRONG_ANSWER)))
+                .thenReturn(List.of(newer));
 
-        var result = service.listMessages("7d", false, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER);
+        var result = service.listMessages("7d", false, FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER, FeedbackType.ANSWER);
 
-        assertThat(result).extracting(FeedbackDTO.MessageFeedback::id).containsExactly(2L, 1L);
-        assertThat(result.getFirst().sources()).isEmpty();
-        assertThat(result.getFirst().score()).isEqualTo(-1);
-        assertThat(result.getFirst().question()).isEqualTo("question-2");
-        verify(conversationService, never()).getSourcesByMessageUuid(any(), any());
+        assertThat(result).extracting(FeedbackDTO.MessageFeedback::id).containsExactly(2L);
     }
 
     @Test
     void listMessages_withDetails_enrichesWithSourcesOfTheMessage() {
         var feedback = message(1L, 1, FeedbackStatus.NEW, null, T0);
         var source = new Source(SourceType.URL, "https://example.org");
-        when(msgRepo.findByTimestampBetween(any(), any())).thenReturn(List.of(feedback));
+        when(msgRepo.search(any(), any(), any(), any(), any())).thenReturn(List.of(feedback));
         when(conversationService.getSourcesByMessageUuid("conv-1", "msg-1")).thenReturn(List.of(source));
 
-        var result = service.listMessages(null, true, null, null);
+        var result = service.listMessages(null, true, null, null, FeedbackType.ANSWER);
 
         assertThat(result).singleElement().satisfies(m -> {
             assertThat(m.sources()).containsExactly(source);
@@ -102,20 +100,20 @@ class FeedbackQueryServiceTest {
 
     @Test
     void stats_aggregatesCountsRatePerDayDocumentsStatusesAndCategories() {
-        when(msgRepo.countByTimestampBetween(any(), any())).thenReturn(4L);
-        when(msgRepo.countByTimestampBetweenAndScore(any(), any(), eq(1))).thenReturn(3L);
-        when(msgRepo.countByTimestampBetweenAndScore(any(), any(), eq(-1))).thenReturn(1L);
-        when(msgRepo.aggregatePerDay(any(), any())).thenReturn(List.of(dailyRow(LocalDate.of(2026, 3, 1), 3, 1)));
+        when(msgRepo.countByFeedbackTypeAndTimestampBetween(eq(FeedbackType.ANSWER), any(), any())).thenReturn(4L);
+        when(msgRepo.countByFeedbackTypeAndTimestampBetweenAndScore(eq(FeedbackType.ANSWER), any(), any(), eq(1))).thenReturn(3L);
+        when(msgRepo.countByFeedbackTypeAndTimestampBetweenAndScore(eq(FeedbackType.ANSWER), any(), any(), eq(-1))).thenReturn(1L);
+        when(msgRepo.aggregatePerDay(eq("ANSWER"), any(), any())).thenReturn(List.of(dailyRow(LocalDate.of(2026, 3, 1), 3, 1)));
         when(srcRepo.aggregateByDocument(any(), any(), any(Pageable.class)))
                 .thenReturn(List.of(docRow("doc-a", 2, 1), docRow("doc-b", 0, 5)));
         when(docCatalog.findById("doc-a")).thenReturn(Optional.of(new DocumentCatalogService.Doc("Titre A", "url")));
         when(docCatalog.findById("doc-b")).thenReturn(Optional.empty());
-        when(msgRepo.countByTimestampBetweenAndStatus(any(), any(), eq(FeedbackStatus.NEW))).thenReturn(2L);
+        when(msgRepo.countByFeedbackTypeAndTimestampBetweenAndStatus(eq(FeedbackType.ANSWER), any(), any(), eq(FeedbackStatus.NEW))).thenReturn(2L);
         when(srcRepo.countByTimestampBetweenAndStatus(any(), any(), eq(FeedbackStatus.NEW))).thenReturn(1L);
-        when(msgRepo.countByTimestampBetweenAndCategory(any(), any(), eq(FeedbackCategory.WRONG_ANSWER))).thenReturn(1L);
+        when(msgRepo.countByFeedbackTypeAndTimestampBetweenAndCategory(eq(FeedbackType.ANSWER), any(), any(), eq(FeedbackCategory.WRONG_ANSWER))).thenReturn(1L);
         when(srcRepo.countByTimestampBetweenAndCategory(any(), any(), eq(FeedbackCategory.WRONG_SOURCE))).thenReturn(2L);
 
-        var stats = service.stats("30d");
+        var stats = service.stats("30d", FeedbackType.ANSWER);
 
         assertThat(stats.total()).isEqualTo(4);
         assertThat(stats.positive()).isEqualTo(3);
@@ -136,14 +134,47 @@ class FeedbackQueryServiceTest {
 
     @Test
     void stats_withoutFeedback_hasZeroRate() {
-        when(msgRepo.countByTimestampBetween(any(), any())).thenReturn(0L);
+        when(msgRepo.countByFeedbackTypeAndTimestampBetween(eq(FeedbackType.ANSWER), any(), any())).thenReturn(0L);
 
-        var stats = service.stats(null);
+        var stats = service.stats(null, FeedbackType.ANSWER);
 
         assertThat(stats.total()).isZero();
         assertThat(stats.positiveRate()).isZero();
         assertThat(stats.perDay()).isEmpty();
         assertThat(stats.byDocument()).isEmpty();
+    }
+
+    @Test
+    void listMessages_mapsTranslationFields() {
+        var translation = message(2L, -1, FeedbackStatus.NEW, null, T0);
+        translation.setFeedbackType(FeedbackType.TRANSLATION);
+        translation.setErrorType(TranslationErrorType.OMISSION);
+        translation.setSegment(" ");
+        translation.setSegmentOffset(7);
+        when(msgRepo.search(eq(FeedbackType.TRANSLATION), any(), any(), isNull(), isNull())).thenReturn(List.of(translation));
+
+        assertThat(service.listMessages(null, false, null, null, FeedbackType.TRANSLATION)).singleElement().satisfies(m -> {
+            assertThat(m.feedbackType()).isEqualTo(FeedbackType.TRANSLATION);
+            assertThat(m.errorType()).isEqualTo(TranslationErrorType.OMISSION);
+            assertThat(m.segment()).isEqualTo(" ");
+            assertThat(m.segmentOffset()).isEqualTo(7);
+        });
+    }
+
+    @Test
+    void stats_forTranslations_leavesOutSourceFeedback() {
+        when(msgRepo.countByFeedbackTypeAndTimestampBetween(eq(FeedbackType.TRANSLATION), any(), any())).thenReturn(3L);
+        when(msgRepo.countByFeedbackTypeAndTimestampBetweenAndStatus(eq(FeedbackType.TRANSLATION), any(), any(),
+                eq(FeedbackStatus.NEW))).thenReturn(3L);
+
+        var stats = service.stats("30d", FeedbackType.TRANSLATION);
+
+        assertThat(stats.total()).isEqualTo(3);
+        assertThat(stats.byStatus()).contains(new FeedbackDTO.ByStatus(FeedbackStatus.NEW, 3));
+        assertThat(stats.byDocument()).isEmpty();
+        assertThat(stats.byCategory()).isEmpty();
+        verify(msgRepo).aggregatePerDay(eq("TRANSLATION"), any(), any());
+        verifyNoInteractions(srcRepo);
     }
 
     @Test

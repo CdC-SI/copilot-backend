@@ -3,6 +3,7 @@ package zas.admin.zec.backend.actions.converse;
 import zas.admin.zec.backend.rag.token.ApprovalRequiredToken;
 import zas.admin.zec.backend.rag.token.ToolCallToken;
 import zas.admin.zec.backend.rag.token.ToolResultToken;
+import zas.admin.zec.backend.rag.token.TranslationToken;
 
 import java.util.Map;
 
@@ -11,7 +12,7 @@ import java.util.Map;
  * <p>
  * Ordre garanti : {@code start} en premier, puis {@code status} / {@code text_delta} / {@code citation} /
  * {@code source} /
- * {@code suggestion} / {@code workspace} / {@code tool_call} / {@code tool_result} / {@code approval_required}, et
+ * {@code suggestion} / {@code workspace} / {@code translation} / {@code tool_call} / {@code tool_result} / {@code approval_required}, et
  * enfin un seul événement terminal : {@code done} (émis uniquement après
  * l'enregistrement de l'échange en base) ou {@code error} (rien n'est enregistré). Le flux peut rester ouvert après
  * {@code done}, le temps de générer le titre d'une nouvelle conversation.
@@ -32,6 +33,7 @@ public record ChatStreamEvent(String type, Object data) {
     public static final String CITATION = "citation";
     public static final String SUGGESTION = "suggestion";
     public static final String WORKSPACE = "workspace";
+    public static final String TRANSLATION = "translation";
     public static final String TOOL_CALL = "tool_call";
     public static final String TOOL_RESULT = "tool_result";
     public static final String APPROVAL_REQUIRED = "approval_required";
@@ -57,6 +59,9 @@ public record ChatStreamEvent(String type, Object data) {
     public record Suggestion(String text) {}
 
     public record Workspace(String name) {}
+
+    /** Traduction de zia-translation du tour (un événement par appel de {@code translate_text}). */
+    public record Translation(String sourceText, String translatedText, Map<String, Object> metadata) {}
 
     /** {@code arguments} : arguments fournis par le LLM, valeurs textuelles tronquées. */
     public record ToolCall(String id, String name, Map<String, Object> arguments) {}
@@ -106,6 +111,10 @@ public record ChatStreamEvent(String type, Object data) {
 
     public static ChatStreamEvent workspace(String name) {
         return new ChatStreamEvent(WORKSPACE, new Workspace(name));
+    }
+
+    public static ChatStreamEvent translation(TranslationToken token) {
+        return new ChatStreamEvent(TRANSLATION, new Translation(token.sourceText(), token.translatedText(), token.details()));
     }
 
     public static ChatStreamEvent toolCall(ToolCallToken token) {

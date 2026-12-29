@@ -10,9 +10,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.node.JsonNodeFactory;
 import zas.admin.zec.backend.actions.task.TaskService;
+import zas.admin.zec.backend.actions.translate.PlainTextTranslator;
 import zas.admin.zec.backend.actions.translate.TranslationErrors;
 import zas.admin.zec.backend.actions.translate.TranslationTaskHandler;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.rag.token.TranslationToken;
 
 import java.util.Locale;
 import java.util.Map;
@@ -33,13 +35,16 @@ public class TranslationTool {
     static final String FAILED = "Traduction impossible : %s";
 
     private final ObjectProvider<TranslationClient> translationClient;
+    private final ObjectProvider<PlainTextTranslator> plainTextTranslator;
     private final AttachmentRepository attachmentRepository;
     private final TaskService taskService;
 
     public TranslationTool(ObjectProvider<TranslationClient> translationClient,
+                           ObjectProvider<PlainTextTranslator> plainTextTranslator,
                            AttachmentRepository attachmentRepository,
                            TaskService taskService) {
         this.translationClient = translationClient;
+        this.plainTextTranslator = plainTextTranslator;
         this.attachmentRepository = attachmentRepository;
         this.taskService = taskService;
     }
@@ -68,14 +73,22 @@ public class TranslationTool {
         if (text == null || text.isBlank()) {
             return FAILED.formatted("texte vide.");
         }
-        var client = translationClient.getIfAvailable();
+        var translator = plainTextTranslator.getIfAvailable();
         var token = asString(context.get(ToolContextKeys.CTX_USER_TOKEN));
-        if (client == null || token.isBlank()) {
+        if (translator == null || token.isBlank()) {
             return FAILED.formatted("service de traduction indisponible.");
         }
         try {
-            var translated = client.translatePlainText(text, language, token);
-            return translated == null ? FAILED.formatted("réponse vide du service de traduction.") : translated;
+            var translation = translator.translate(text, language, token);
+            if (translation == null) {
+                return FAILED.formatted("réponse vide du service de traduction.");
+            }
+            // Modèle, prompt et langue cible de zia-translation ; la langue cible demandée si l'ancienne version
+            // du service ne les renvoie pas.
+            var metadata = translation.metadata().isEmpty() ? Map.<String, Object>of("targetLanguage", language)
+                    : translation.metadata();
+            ToolContextKeys.emit(context, new TranslationToken(text, translation.translatedText(), metadata));
+            return translation.translatedText();
         } catch (ZiaException e) {
             log.warn("Traduction d'un texte en échec : {}", e.getMessage());
             return FAILED.formatted(TranslationErrors.message(e));
