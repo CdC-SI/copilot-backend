@@ -311,7 +311,30 @@ class ToolCallRecorderTest {
         assertEquals(edited, call.arguments());
         assertEquals(ToolCallRecord.STATUS_DRAFTED,
                 assertInstanceOf(ToolResultToken.class, List.copyOf(emitted).getLast()).status());
-        assertTrue(emitted.stream().noneMatch(ToolCallToken.class::isInstance), "pas d'annonce d'exécution");
+        var announced = emitted.stream().filter(ToolCallToken.class::isInstance).map(ToolCallToken.class::cast)
+                .toList();
+        assertEquals(new ToolCallToken("1", "send_email", edited), announced.getLast(),
+                "brouillon final annoncé avec le même identifiant");
+    }
+
+    @Test
+    void draftedCallConsumesTheTurnBudget() throws Exception {
+        var approvals = new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(5), List.of(),
+                List.of("send_email"), null));
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var mail = approvalRecorder.wrap(tool("send_email", (in, ctx) -> fail("brouillon : rien n'est envoyé")))[0];
+        Map<String, Object> values = new HashMap<>(contextWithSink(USER, CONVERSATION).getContext());
+        values.put(ToolContextKeys.CTX_TOOL_CALL_BUDGET, new AtomicInteger(1));
+        var ctx = new ToolContext(values);
+
+        var first = CompletableFuture.supplyAsync(() -> mail.call("{\"subject\":\"Objet\"}", ctx));
+        approvals.decide(USER, CONVERSATION, nextApprovalRequest().approvalId(),
+                ToolApprovalService.Verdict.DRAFT, null);
+        first.get(5, TimeUnit.SECONDS);
+
+        assertEquals(ToolCallBudget.EXHAUSTED_MESSAGE, mail.call("{\"subject\":\"Autre\"}", ctx));
+        assertTrue(emitted.stream().noneMatch(ApprovalRequiredToken.class::isInstance),
+                "pas de nouvelle demande d'approbation");
     }
 
     @Test

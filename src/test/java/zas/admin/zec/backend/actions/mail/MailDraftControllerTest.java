@@ -44,6 +44,7 @@ class MailDraftControllerTest {
 
     private static final TestingAuthenticationToken JDOE = new TestingAuthenticationToken("jdoe", null);
     private static final String URL = "/api/conversations/c1/mail/draft";
+    private static final MediaType EML = MediaType.parseMediaType("message/rfc822");
 
     private final UserService userService = mock(UserService.class);
     private final MailAttachments mailAttachments = mock(MailAttachments.class);
@@ -106,9 +107,10 @@ class MailDraftControllerTest {
 
     @Test
     void draft_malformedAddress_isBadRequest() throws Exception {
-        mvc(true).perform(post(URL).principal(JDOE).contentType(MediaType.APPLICATION_JSON)
+        mvc(true).perform(post(URL).principal(JDOE).contentType(MediaType.APPLICATION_JSON).accept(EML)
                         .content("{\"to\": [\"Anne <anne@zas.admin.ch>\"], \"subject\": \"Objet\", \"body\": \"Texte\"}"))
                 .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.MESSAGE").value("EMAIL_INVALID"));
     }
 
@@ -126,9 +128,10 @@ class MailDraftControllerTest {
 
     @Test
     void draft_mailDisabled_isNotFound() throws Exception {
-        mvc(false).perform(post(URL).principal(JDOE).contentType(MediaType.APPLICATION_JSON)
+        mvc(false).perform(post(URL).principal(JDOE).contentType(MediaType.APPLICATION_JSON).accept(EML)
                         .content("{\"subject\": \"Objet\", \"body\": \"Texte\"}"))
                 .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.MESSAGE").value("MAIL_DISABLED"));
         verifyNoInteractions(mailAttachments);
     }

@@ -111,7 +111,8 @@ public class ExceptionsHandler {
     @ExceptionHandler(UserEmailException.class)
     public ResponseEntity<Map<String, Object>> handleUserEmailException(HttpServletRequest request, UserEmailException e) {
         log.debug("Adresse mail ({}) : {} {}", e.getStatus().value(), e.getMessage(), request.getRequestURI());
-        return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
+        // Content-Type explicite : le brouillon (F25d) accepte message/rfc822, pas le JSON de l'erreur.
+        return ResponseEntity.status(e.getStatus()).contentType(MediaType.APPLICATION_JSON).body(body(e.getStatus(), e.getMessage(), request, null));
     }
 
     /** F25d : brouillon de mail refusé (pièce jointe) ; JSON explicite, la requête attend le fichier {@code .eml}. */

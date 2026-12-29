@@ -58,13 +58,14 @@ public final class ToolCallRecorder {
             Answer without its result and briefly tell the user that the action was not performed.
             </tool_call_not_approved>
             """;
-    /** F25d : l'utilisateur a ouvert le brouillon dans Outlook pour le terminer et l'envoyer lui-même. */
+    /** F25d : l'utilisateur a choisi de reprendre le brouillon dans Outlook (fichier .eml remis au navigateur). */
     static final String DRAFTED_RESULT = """
-            <draft_opened_in_outlook>
-            The user opened this draft in Outlook to finish and send it from their own mailbox, with these final arguments: %s
-            ZIA did NOT send it. Do not call this tool again for this mail. Briefly tell the user that the draft is \
-            ready in Outlook and is sent from there; never claim it was sent.
-            </draft_opened_in_outlook>
+            <draft_handed_over_for_outlook>
+            The user chose to finish this draft in Outlook and send it from their own mailbox. It was handed over \
+            as a file to open in Outlook, with these final arguments: %s
+            ZIA did NOT send it. Do not call this tool again for this mail. Briefly tell the user to open the \
+            downloaded file in Outlook to finish and send it; never claim it was sent nor that it is already in Outlook.
+            </draft_handed_over_for_outlook>
             """;
     /** F25b : suffixe du résultat d'un appel exécuté avec des arguments modifiés par l'utilisateur. */
     static final String EDITED_ARGUMENTS_NOTE = """
@@ -228,8 +229,16 @@ public final class ToolCallRecorder {
                 }
                 var approval = awaitApproval(toolContext, callId, tool, toolInput, displayedArguments);
                 if (approval.decision() == ToolApprovalService.Decision.DRAFTED) {
-                    // F25d : non exécuté ; le brouillon final (modifié ou non) est journalisé et rendu à l'agent.
-                    String draft = approval.arguments() != null ? approval.arguments() : toolInput;
+                    // F25d : non exécuté ; le brouillon final (modifié ou non) est annoncé, journalisé et rendu à
+                    // l'agent, et compte dans le budget du tour comme un envoi.
+                    if (toolContext != null) {
+                        ToolCallBudget.tryAcquire(toolContext.getContext(), tool);
+                    }
+                    String draft = toolInput;
+                    if (approval.arguments() != null) {
+                        draft = approval.arguments();
+                        emit(toolContext, new ToolCallToken(callId, tool, eventArguments(arguments(draft))));
+                    }
                     String result = DRAFTED_RESULT.formatted(draft);
                     finish(record(callSequence, callStep, tool, draft, ToolCallRecord.STATUS_DRAFTED, System.nanoTime(),
                             result.length(), turnDocuments.size()), toolContext, callId);

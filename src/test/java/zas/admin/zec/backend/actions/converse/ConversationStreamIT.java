@@ -485,7 +485,7 @@ class ConversationStreamIT {
     void draftedMailIsNeverSentAndTheAgentIsTold() throws Exception {
         LLM.script(out -> out.toolCall("call-1", MailTool.NAME,
                 "{\"to\":[],\"subject\":\"Rente\",\"body\":\"Bonjour\"}").finish("tool_calls"));
-        LLM.script(out -> out.text("Le brouillon vous attend dans Outlook.")
+        LLM.script(out -> out.text("Ouvrez le fichier téléchargé dans Outlook pour l'envoyer.")
                 .text("\n<turn_meta status=\"answer\" used=\"\"/>").finish("stop"));
 
         var stream = ask("Prépare un mail pour la liste de diffusion au sujet des rentes.", null);
@@ -504,7 +504,7 @@ class ConversationStreamIT {
                 .filter(m -> "tool".equals(m.path("role").asText()))
                 .map(m -> m.path("content").asText())
                 .findFirst().orElseThrow();
-        assertTrue(toolMessage.contains("<draft_opened_in_outlook>") && toolMessage.contains("Rente 2027"),
+        assertTrue(toolMessage.contains("<draft_handed_over_for_outlook>") && toolMessage.contains("Rente 2027"),
                 toolMessage);
         var savedCall = savedMessage(messageId).toolCalls().get(0);
         assertEquals("drafted", savedCall.path("status").asText());
