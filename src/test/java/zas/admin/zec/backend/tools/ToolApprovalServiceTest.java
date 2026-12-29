@@ -358,6 +358,12 @@ class ToolApprovalServiceTest {
 
         assertEquals(new Approval(Decision.DRAFTED, "{\"subject\":\"Objet corrigé\"}"),
                 approvals.awaitApproval(mail.approvalId()));
+
+        var otherEditable = new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(5),
+                List.of(), List.of(MAIL, "post_note"), Duration.ofMinutes(5)), grants);
+        var note = otherEditable.open("u1", "c1", "post_note");
+        assertEquals(DecisionOutcome.NOT_EDITABLE, otherEditable.decide("u1", "c1", note.approvalId(),
+                Verdict.DRAFT, null), "brouillon Outlook réservé à send_email");
     }
 
     @Test

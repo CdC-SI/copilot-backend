@@ -124,6 +124,7 @@ class MailToolTest {
                 "Rapport\nmensuel", List.of(new MailTool.Attachment(DOCUMENT_ID.toString(), null, null),
                         new MailTool.Attachment(DOCUMENT_ID.toString(), "PDF", null),
                         new MailTool.Attachment(PRESENTATION_ID.toString(), null, null),
+                        new MailTool.Attachment(DOCUMENT_ID.toString(), "PDF", null),
                         new MailTool.Attachment(null, null, "NOTE.pdf")));
 
         var mail = sentMail();

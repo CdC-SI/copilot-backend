@@ -254,6 +254,10 @@ public class ToolApprovalService {
                 || !isEditable(request.tool()))) {
             return DecisionOutcome.NOT_EDITABLE;
         }
+        // F25d : le brouillon (fichier .eml pour Outlook) n'a de sens que pour un mail.
+        if (verdict == Verdict.DRAFT && !MailTool.NAME.equals(request.tool())) {
+            return DecisionOutcome.NOT_EDITABLE;
+        }
         String editedArguments = arguments == null ? null : JSON.writeValueAsString(arguments);
         synchronized (request) {
             if (Instant.now().compareTo(request.expiresAt()) >= 0) {

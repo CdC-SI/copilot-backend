@@ -15,6 +15,7 @@ import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -53,10 +54,8 @@ public class MailAttachments {
         var files = new ArrayList<MailSendService.Attachment>();
         long maxSize = properties.maxAttachmentsSize().toBytes();
         long totalSize = 0;
-        for (var item : requested) {
-            if (item == null) {
-                continue;
-            }
+        // Référence répétée : jointe une seule fois, sans export redondant.
+        for (var item : requested.stream().filter(Objects::nonNull).distinct().toList()) {
             MailSendService.Attachment file;
             if (hasText(item.artifactId())) {
                 file = artifact(userId, conversationId, item);
