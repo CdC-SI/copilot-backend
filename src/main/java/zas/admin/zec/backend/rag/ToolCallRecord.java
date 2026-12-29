@@ -13,6 +13,7 @@ import java.util.Map;
  * @param step         étape de la boucle agentique (les appels d'une même étape ont été demandés ensemble par le LLM)
  * @param tool         nom du tool
  * @param arguments    arguments tels que fournis par le LLM (JSON décodé ; {@code {"_raw": "..."}} s'il est invalide)
+ *                     ou modifiés par l'utilisateur ; sans le corps d'un mail (F25e, nLPD)
  * @param status       {@code ok}, {@code no_result}, {@code invalid_arguments}, {@code budget_exhausted}, {@code error},
  *                     ou, pour un tool soumis à approbation (non exécuté) : {@code rejected}, {@code expired},
  *                     {@code cancelled}

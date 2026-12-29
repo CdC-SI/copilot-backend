@@ -36,6 +36,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * en approuvant, l'appel est exécuté et journalisé avec les arguments modifiés, annoncés par un second
  * {@link ToolCallToken} de même identifiant.</p>
  *
+ * <p>F25e (nLPD) : le corps d'un mail ({@code send_email}) n'est pas journalisé ; l'envoi reste tracé par
+ * {@code mail_log} (destinataires, objet, pièces jointes) et l'utilisateur en reçoit une copie.</p>
+ *
  * <p>Spring AI exécute séquentiellement les appels d'une même étape et crée un {@link ToolContext} par étape de la
  * boucle agentique : un changement d'instance de contexte marque une nouvelle étape. Une instance par tour.</p>
  */
@@ -45,6 +48,8 @@ public final class ToolCallRecorder {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     /** Longueur maximale d'une valeur d'argument textuelle dans les événements (le journal persisté reste complet). */
     static final int MAX_EVENT_ARGUMENT_LENGTH = 300;
+    private static final String MAIL_BODY = "body";
+    private static final String RAW_ARGUMENTS = "_raw";
 
     static final String REJECTED_RESULT = """
             <tool_call_rejected>
@@ -120,10 +125,21 @@ public final class ToolCallRecorder {
         List<String> documentIds = snapshot.subList(Math.min(documentsBefore, snapshot.size()), snapshot.size())
                 .stream().map(Document::getId).filter(Objects::nonNull).distinct().toList();
         long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
-        var call = new ToolCallRecord(callSequence, callStep, tool, arguments(input), status, durationMs,
+        var call = new ToolCallRecord(callSequence, callStep, tool, recordedArguments(tool, input), status, durationMs,
                 resultLength, documentIds);
         calls.add(call);
         return call;
+    }
+
+    /** Arguments journalisés : ceux de l'appel, sans le corps d'un mail, même dans une entrée invalide (F25e). */
+    static Map<String, Object> recordedArguments(String tool, String input) {
+        Map<String, Object> recorded = arguments(input);
+        if (MailTool.NAME.equals(tool) && (recorded.containsKey(MAIL_BODY) || recorded.containsKey(RAW_ARGUMENTS))) {
+            recorded = new LinkedHashMap<>(recorded);
+            recorded.remove(MAIL_BODY);
+            recorded.remove(RAW_ARGUMENTS);
+        }
+        return recorded;
     }
 
     static Map<String, Object> arguments(String input) {
@@ -133,7 +149,7 @@ public final class ToolCallRecorder {
         try {
             return JSON.readValue(input, MAP_TYPE);
         } catch (JacksonException e) {
-            return Map.of("_raw", input);
+            return Map.of(RAW_ARGUMENTS, input);
         }
     }
 

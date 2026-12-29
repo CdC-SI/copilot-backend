@@ -282,11 +282,21 @@ class ToolCallRecorderTest {
         assertEquals("envoyé" + ToolCallRecorder.EDITED_ARGUMENTS_NOTE.formatted(received.get()), executed,
                 "arguments exécutés rendus au LLM");
         assertEquals(edited, ToolCallRecorder.arguments(received.get()));
-        assertEquals(edited, approvalRecorder.calls().getFirst().arguments());
+        assertEquals(Map.of("subject", "Objet corrigé"), approvalRecorder.calls().getFirst().arguments(),
+                "corps du mail non journalisé (F25e)");
         var announced = emitted.stream().filter(ToolCallToken.class::isInstance).map(ToolCallToken.class::cast)
                 .toList();
         assertEquals(new ToolCallToken("1", "send_email", edited), announced.getLast(),
                 "arguments modifiés annoncés avec le même identifiant");
+    }
+
+    /** F25e : le corps d'un mail n'est jamais journalisé, même dans une entrée invalide conservée brute. */
+    @Test
+    void mailBodyIsNeverRecorded() {
+        assertEquals(Map.of("to", List.of("a@zas.admin.ch")),
+                ToolCallRecorder.recordedArguments("send_email", "{\"to\":[\"a@zas.admin.ch\"],\"body\":\"secret\"}"));
+        assertEquals(Map.of(), ToolCallRecorder.recordedArguments("send_email", "{\"body\":\"secret\""));
+        assertEquals(Map.of("_raw", "{\"body\":\"x\""), ToolCallRecorder.recordedArguments("search", "{\"body\":\"x\""));
     }
 
     /** F25d : brouillon ouvert dans Outlook, l'outil n'est pas exécuté et le LLM sait que ZIA n'a rien envoyé. */
