@@ -62,6 +62,11 @@ spring:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:25}
     protocol: smtp
+    # Délais SMTP finis (ms) : un relais muet ne bloque ni la requête ni sa connexion à la base (code F25a).
+    properties:
+      mail.smtp.connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:10000}
+      mail.smtp.timeout: ${MAIL_TIMEOUT:10000}
+      mail.smtp.writetimeout: ${MAIL_WRITE_TIMEOUT:10000}
   h2:
     console:
       enabled: true
@@ -226,6 +231,16 @@ zia:
     lease: ${ZIA_TASKS_LEASE:2m}
     # Tâches exécutées en même temps par instance.
     concurrency: ${ZIA_TASKS_CONCURRENCY:2}
+  # F25 : envoi de mails depuis le chat, désactivé par défaut. L'utilisateur valide d'abord son adresse (F25a) : un code
+  # lui est envoyé depuis « from » (relais spring.mail) ; seules les adresses des domaines autorisés sont acceptées.
+  mail:
+    enabled: ${ZIA_MAIL_ENABLED:false}
+    from: ${ZIA_MAIL_FROM:no-reply-zia-local@zas.admin.ch}
+    allowed-domains: ${ZIA_MAIL_ALLOWED_DOMAINS:zas.admin.ch}
+    verification:
+      code-ttl: ${ZIA_MAIL_CODE_TTL:15m}
+      max-attempts: ${ZIA_MAIL_CODE_MAX_ATTEMPTS:5}
+      resend-delay: ${ZIA_MAIL_CODE_RESEND_DELAY:60s}
 # F7 : traduction (jweb-zia-starter vers zia-translation), avec le jeton Blue de l'utilisateur. Sans URL (racine du
 # service, ex. https://gateway-d.zas.admin.ch/zia-trad), les outils de traduction ne sont pas proposés à l'agent.
 jweb:

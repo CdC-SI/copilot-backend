@@ -71,6 +71,8 @@ import zas.admin.zec.backend.actions.sourcerequest.SourceRequestController;
 import zas.admin.zec.backend.actions.sourcerequest.SourceRequestService;
 import zas.admin.zec.backend.actions.sourceview.SourceViewController;
 import zas.admin.zec.backend.actions.sourceview.SourceViewService;
+import zas.admin.zec.backend.actions.mail.UserEmailController;
+import zas.admin.zec.backend.actions.mail.UserEmailService;
 import zas.admin.zec.backend.actions.translation.SourceLanguageController;
 import zas.admin.zec.backend.actions.translation.SourceLanguageService;
 import zas.admin.zec.backend.actions.summarize.SummarizeController;
@@ -150,7 +152,7 @@ class ControllerSecurityTest {
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
             SummarizeController.class, DocumentController.class, DossierController.class,
-        TaskController.class, ArtifactController.class, SourceLanguageController.class})
+        TaskController.class, ArtifactController.class, SourceLanguageController.class, UserEmailController.class})
     @EnableConfigurationProperties(ConversationStreamProperties.class)
     static class Config {
     }
@@ -190,6 +192,7 @@ class ControllerSecurityTest {
     @MockitoBean ArtifactExporter artifactExporter;
     @MockitoBean PresentationRenderer presentationRenderer;
     @MockitoBean SourceLanguageService sourceLanguageService;
+    @MockitoBean UserEmailService userEmailService;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -560,6 +563,10 @@ class ControllerSecurityTest {
         list.add(get("/api/users/authenticated", Access.AUTHENTICATED));
         list.add(json(HttpMethod.POST, "/api/users", Access.AUTHENTICATED,
                 "{\"firstName\":\"Jean\",\"lastName\":\"Dupont\",\"organizations\":[\"ZAS\"]}"));
+        // Adresse mail de l'utilisateur (F25a, classe @RequireUser)
+        list.add(get("/api/users/me/email", Access.USER));
+        list.add(json(HttpMethod.POST, "/api/users/me/email", Access.USER, "{\"email\":\"jean.dupont@zas.admin.ch\"}"));
+        list.add(json(HttpMethod.POST, "/api/users/me/email/verify", Access.USER, "{\"code\":\"123456\"}"));
         // Factures Sumex
         list.add(json(HttpMethod.POST, "/api/sumex-invoices/convert", Access.ADMIN, "{}"));
         // Consultation des sources citées (classe @RequireUser)
