@@ -14,6 +14,8 @@ import zas.admin.zec.backend.config.properties.ZiaMailProperties;
 import zas.admin.zec.backend.persistence.entity.MailLogEntity;
 import zas.admin.zec.backend.persistence.repository.MailLogRepository;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +26,7 @@ import java.util.stream.Stream;
  * Envoi d'un mail rédigé dans le chat et approuvé par l'utilisateur (F25b), depuis son adresse validée (ou depuis
  * {@code zia.mail.from} avec son adresse en Reply-To si {@code zia.mail.send-as-user} est faux). Le corps Markdown est
  * envoyé en HTML, avec le Markdown en texte brut. Chaque envoi est journalisé ({@code mail_log}), sans le corps.
+ * F25d : le même mail peut aussi être rendu en brouillon {@code .eml} à ouvrir dans Outlook ({@link #draft}).
  */
 @Slf4j
 @Service
@@ -47,29 +50,25 @@ public class MailSendService {
         this.properties = properties;
     }
 
-    /** Envoie le mail (synchrone) et le journalise. @return {@code false} si l'envoi a échoué */
+    /**
+     * Envoie le mail (synchrone), avec l'utilisateur en copie cachée (sa copie de l'envoi), et le journalise.
+     *
+     * @return {@code false} si l'envoi a échoué
+     */
     public boolean send(String userId, String conversationId, OutgoingMail mail) {
         String error = null;
         try {
-            var message = mailSender.createMimeMessage();
-            var helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
+            var helper = compose(mail);
             if (properties.sendAsUser()) {
                 helper.setFrom(mail.userAddress());
             } else {
                 helper.setFrom(properties.from());
                 helper.setReplyTo(mail.userAddress());
             }
-            helper.setTo(mail.to().toArray(String[]::new));
-            if (!mail.cc().isEmpty()) {
-                helper.setCc(mail.cc().toArray(String[]::new));
+            if (!mail.to().contains(mail.userAddress()) && !mail.cc().contains(mail.userAddress())) {
+                helper.setBcc(mail.userAddress());
             }
-            helper.setSubject(mail.subject());
-            helper.setText(mail.body(), HTML.formatted(ArtifactExporter.toHtml(mail.body())));
-            for (var attachment : mail.attachments()) {
-                helper.addAttachment(attachment.filename(), new ByteArrayResource(attachment.content()),
-                        attachment.contentType());
-            }
-            mailSender.send(message);
+            mailSender.send(helper.getMimeMessage());
             log.info("Mail envoyé depuis la conversation {} ({} destinataire(s), {} pièce(s) jointe(s))",
                     conversationId, mail.to().size() + mail.cc().size(), mail.attachments().size());
         } catch (MailException | MessagingException e) {
@@ -78,6 +77,43 @@ public class MailSendService {
         }
         journal(userId, conversationId, mail, error);
         return error == null;
+    }
+
+    /**
+     * Brouillon à ouvrir dans Outlook (F25d) : message non envoyé ({@code X-Unsent: 1}, sans expéditeur), qu'Outlook
+     * ouvre comme un nouveau message à terminer et envoyer depuis la boîte de l'utilisateur. Rien n'est envoyé ni
+     * journalisé.
+     *
+     * @return le message au format {@code .eml} (RFC 822)
+     */
+    public byte[] draft(OutgoingMail mail) {
+        try {
+            var message = compose(mail).getMimeMessage();
+            message.setHeader("X-Unsent", "1");
+            var eml = new ByteArrayOutputStream();
+            message.writeTo(eml);
+            return eml.toByteArray();
+        } catch (MessagingException | IOException e) {
+            throw new IllegalStateException("Brouillon de mail impossible à composer", e);
+        }
+    }
+
+    /** Destinataires, objet, corps (HTML et Markdown en texte brut) et pièces jointes, sans expéditeur. */
+    private MimeMessageHelper compose(OutgoingMail mail) throws MessagingException {
+        var helper = new MimeMessageHelper(mailSender.createMimeMessage(), true, StandardCharsets.UTF_8.name());
+        if (!mail.to().isEmpty()) {
+            helper.setTo(mail.to().toArray(String[]::new));
+        }
+        if (!mail.cc().isEmpty()) {
+            helper.setCc(mail.cc().toArray(String[]::new));
+        }
+        helper.setSubject(mail.subject());
+        helper.setText(mail.body(), HTML.formatted(ArtifactExporter.toHtml(mail.body())));
+        for (var attachment : mail.attachments()) {
+            helper.addAttachment(attachment.filename(), new ByteArrayResource(attachment.content()),
+                    attachment.contentType());
+        }
+        return helper;
     }
 
     private void journal(String userId, String conversationId, OutgoingMail mail, String error) {

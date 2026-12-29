@@ -71,6 +71,8 @@ import zas.admin.zec.backend.actions.sourcerequest.SourceRequestController;
 import zas.admin.zec.backend.actions.sourcerequest.SourceRequestService;
 import zas.admin.zec.backend.actions.sourceview.SourceViewController;
 import zas.admin.zec.backend.actions.sourceview.SourceViewService;
+import zas.admin.zec.backend.actions.mail.MailDraftController;
+import zas.admin.zec.backend.actions.mail.MailDraftService;
 import zas.admin.zec.backend.actions.mail.UserEmailController;
 import zas.admin.zec.backend.actions.mail.UserEmailService;
 import zas.admin.zec.backend.actions.translation.SourceLanguageController;
@@ -152,7 +154,8 @@ class ControllerSecurityTest {
             SumexInvoicesController.class, FeedbackController.class, SourceViewController.class,
             SettingController.class, SourceController.class, SourceRequestController.class,
             SummarizeController.class, DocumentController.class, DossierController.class,
-        TaskController.class, ArtifactController.class, SourceLanguageController.class, UserEmailController.class})
+        TaskController.class, ArtifactController.class, SourceLanguageController.class, UserEmailController.class,
+            MailDraftController.class})
     @EnableConfigurationProperties(ConversationStreamProperties.class)
     static class Config {
     }
@@ -193,6 +196,7 @@ class ControllerSecurityTest {
     @MockitoBean PresentationRenderer presentationRenderer;
     @MockitoBean SourceLanguageService sourceLanguageService;
     @MockitoBean UserEmailService userEmailService;
+    @MockitoBean MailDraftService mailDraftService;
 
     @Autowired WebApplicationContext context;
     @Autowired RequestMappingHandlerMapping handlerMapping;
@@ -509,6 +513,8 @@ class ControllerSecurityTest {
         list.add(get("/api/conversations/{conversationId}/generations/{messageId}/events", Access.USER, "c1", "m1"));
         list.add(json(HttpMethod.POST, "/api/conversations/{conversationId}/approvals/{approvalId}", Access.USER,
                 "{\"decision\":\"APPROVE\"}", "c1", "a1"));
+        list.add(json(HttpMethod.POST, "/api/conversations/{conversationId}/mail/draft", Access.USER,
+                "{\"subject\":\"Objet\",\"body\":\"Texte\"}", "c1"));
         list.add(get("/api/conversations/{conversationId}/attachments/{attachmentId}", Access.USER, "c1", 1));
         list.add(upload("/api/conversations/attachments", Access.USER, pdf("files")));
         list.add(get("/api/conversations/{conversationId}/attachments", Access.USER, "c1"));

@@ -344,6 +344,28 @@ class ToolApprovalServiceTest {
                 approvals.awaitApproval(request.approvalId()));
     }
 
+    /** F25d : « Ouvrir dans Outlook » tranche la demande sans exécuter, réservé aux outils modifiables. */
+    @Test
+    void draftVerdictIsReservedToEditableTools() {
+        var approvals = editingService();
+        var mail = approvals.open("u1", "c1", MAIL);
+        var attachment = approvals.open("u1", "c1", ATTACHMENT);
+
+        assertEquals(DecisionOutcome.NOT_EDITABLE, approvals.decide("u1", "c1", attachment.approvalId(),
+                Verdict.DRAFT, null));
+        assertEquals(DecisionOutcome.RECORDED, approvals.decide("u1", "c1", mail.approvalId(), Verdict.DRAFT,
+                Map.of("subject", "Objet corrigé")));
+
+        assertEquals(new Approval(Decision.DRAFTED, "{\"subject\":\"Objet corrigé\"}"),
+                approvals.awaitApproval(mail.approvalId()));
+
+        var otherEditable = new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(5),
+                List.of(), List.of(MAIL, "post_note"), Duration.ofMinutes(5)), grants);
+        var note = otherEditable.open("u1", "c1", "post_note");
+        assertEquals(DecisionOutcome.NOT_EDITABLE, otherEditable.decide("u1", "c1", note.approvalId(),
+                Verdict.DRAFT, null), "brouillon Outlook réservé à send_email");
+    }
+
     @Test
     void editedArgumentsAreRefusedWithoutApprovingOrForANonEditableTool() {
         var approvals = editingService();

@@ -13,6 +13,7 @@ import zas.admin.zec.backend.actions.artifact.ArtifactExporter;
 import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.actions.artifact.PresentationRenderer;
 import zas.admin.zec.backend.actions.converse.AttachmentStatus;
+import zas.admin.zec.backend.actions.mail.MailAttachments;
 import zas.admin.zec.backend.actions.mail.MailSendService;
 import zas.admin.zec.backend.actions.mail.MailSendService.OutgoingMail;
 import zas.admin.zec.backend.actions.mail.UserEmailService;
@@ -67,8 +68,8 @@ class MailToolTest {
                 DataSize.ofMegabytes(1), true);
         var userEmailService = new UserEmailService(users, mock(EmailVerificationRepository.class),
                 mock(JavaMailSender.class), properties);
-        tool = new MailTool(userEmailService, mailSendService, artifactService, exporter, renderer,
-                attachmentRepository, properties);
+        tool = new MailTool(userEmailService, mailSendService,
+                new MailAttachments(artifactService, exporter, renderer, attachmentRepository, properties), properties);
         user.setEmail(USER_ADDRESS);
         when(users.findById(USER)).thenReturn(Optional.of(user));
         when(mailSendService.send(any(), any(), any())).thenReturn(true);
@@ -123,6 +124,7 @@ class MailToolTest {
                 "Rapport\nmensuel", List.of(new MailTool.Attachment(DOCUMENT_ID.toString(), null, null),
                         new MailTool.Attachment(DOCUMENT_ID.toString(), "PDF", null),
                         new MailTool.Attachment(PRESENTATION_ID.toString(), null, null),
+                        new MailTool.Attachment(DOCUMENT_ID.toString(), "PDF", null),
                         new MailTool.Attachment(null, null, "NOTE.pdf")));
 
         var mail = sentMail();
@@ -193,14 +195,22 @@ class MailToolTest {
         assertThat(send(List.of(PAUL), null, "Objet", null)).isEqualTo(MailTool.SEND_FAILED);
 
         user.setEmail(null);
-        assertThat(tool.available(USER)).isFalse();
         assertThat(send(List.of(PAUL), null, "Objet", null)).isEqualTo(MailTool.NO_ADDRESS);
     }
 
+    /** F25d : offert sans adresse validée (brouillon ouvert dans Outlook), tant que les mails sont activés. */
     @Test
-    void availableOnlyToAUserWithAValidatedAddress() {
+    void availableWheneverMailIsEnabledEvenWithoutAValidatedAddress() {
+        user.setEmail(null);
         assertThat(tool.available(USER)).isTrue();
         assertThat(tool.available(null)).isFalse();
-        assertThat(tool.available("inconnu")).isFalse();
+
+        var disabled = new ZiaMailProperties(false, "no-reply-zia@zas.admin.ch", List.of("zas.admin.ch"),
+                new ZiaMailProperties.Verification(Duration.ofMinutes(15), 5, Duration.ofSeconds(60)), 3,
+                DataSize.ofMegabytes(1), true);
+        var userEmailService = new UserEmailService(users, mock(EmailVerificationRepository.class),
+                mock(JavaMailSender.class), disabled);
+        assertThat(new MailTool(userEmailService, mailSendService, mock(MailAttachments.class), disabled)
+                .available(USER)).isFalse();
     }
 }

@@ -216,26 +216,36 @@ public class UserEmailService {
      * @throws UserEmailException {@code EMAIL_INVALID} ou {@code EMAIL_DOMAIN_NOT_ALLOWED} (message de l'exception)
      */
     public String address(String rawEmail) {
-        var email = rawEmail == null ? "" : rawEmail.strip().toLowerCase(Locale.ROOT);
-        if (email.isEmpty() || email.length() > MAX_EMAIL_LENGTH) {
-            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
-        }
-        String mailbox;
-        try {
-            var parsed = new InternetAddress(email, true);
-            parsed.validate();
-            mailbox = parsed.getAddress();
-            if (parsed.getPersonal() != null || !email.equals(mailbox)) {
-                throw new AddressException("Nom affiché ou forme <adresse> refusés", email);
-            }
-        } catch (AddressException e) {
-            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
-        }
+        var mailbox = mailbox(rawEmail);
         var at = mailbox.lastIndexOf('@');
         if (at < 1 || !properties.allowedDomains().contains(mailbox.substring(at + 1))) {
             throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_DOMAIN_NOT_ALLOWED");
         }
         return mailbox;
+    }
+
+    /**
+     * Adresse normalisée (minuscules), quel que soit son domaine : une seule boîte, sans nom affiché ni forme
+     * {@code <…>}, de 320 caractères au plus. Sert aux destinataires d'un brouillon ouvert dans Outlook (F25d).
+     *
+     * @throws UserEmailException {@code EMAIL_INVALID}
+     */
+    public String mailbox(String rawEmail) {
+        var email = rawEmail == null ? "" : rawEmail.strip().toLowerCase(Locale.ROOT);
+        if (email.isEmpty() || email.length() > MAX_EMAIL_LENGTH) {
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
+        }
+        try {
+            var parsed = new InternetAddress(email, true);
+            parsed.validate();
+            var mailbox = parsed.getAddress();
+            if (parsed.getPersonal() != null || !email.equals(mailbox)) {
+                throw new AddressException("Nom affiché ou forme <adresse> refusés", email);
+            }
+            return mailbox;
+        } catch (AddressException e) {
+            throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");
+        }
     }
 
     private String suggestion(UserEntity user) {

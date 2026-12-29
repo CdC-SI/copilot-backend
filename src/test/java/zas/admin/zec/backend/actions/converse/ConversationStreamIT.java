@@ -426,6 +426,8 @@ class ConversationStreamIT {
         assertEquals("test.test@zas.admin.ch", sent.getValue().getFrom()[0].toString());
         assertEquals("anne.muster@zas.admin.ch", sent.getValue().getRecipients(Message.RecipientType.TO)[0].toString());
         assertEquals("paul.muster@zas.admin.ch", sent.getValue().getRecipients(Message.RecipientType.CC)[0].toString());
+        assertEquals("test.test@zas.admin.ch", sent.getValue().getRecipients(Message.RecipientType.BCC)[0].toString(),
+                "F25d : copie de l'utilisateur en Cci");
 
         String toolMessage = messages(LLM.streamRequests.get(1)).stream()
                 .filter(m -> "tool".equals(m.path("role").asText()))
@@ -470,6 +472,43 @@ class ConversationStreamIT {
         assertTrue(second.next(ChatStreamEvent.DONE).data().path("interrupted").asBoolean());
         second.readAll();
 
+        verify(mailSender, never()).send(any(MimeMessage.class));
+        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from mail_log where conversation_id = ?",
+                Integer.class, conversationId));
+    }
+
+    /**
+     * F25d : sans adresse validée, send_email reste proposé ; « Ouvrir dans Outlook » (décision DRAFT) clôt la demande
+     * sans rien envoyer ni journaliser dans mail_log, et l'agent apprend que ZIA n'a pas envoyé le brouillon final.
+     */
+    @Test
+    void draftedMailIsNeverSentAndTheAgentIsTold() throws Exception {
+        LLM.script(out -> out.toolCall("call-1", MailTool.NAME,
+                "{\"to\":[],\"subject\":\"Rente\",\"body\":\"Bonjour\"}").finish("tool_calls"));
+        LLM.script(out -> out.text("Ouvrez le fichier téléchargé dans Outlook pour l'envoyer.")
+                .text("\n<turn_meta status=\"answer\" used=\"\"/>").finish("stop"));
+
+        var stream = ask("Prépare un mail pour la liste de diffusion au sujet des rentes.", null);
+        var start = stream.next(ChatStreamEvent.START).data();
+        String conversationId = start.path("conversationId").asText();
+        String messageId = start.path("messageId").asText();
+        String approvalId = stream.next(ChatStreamEvent.APPROVAL_REQUIRED).data().path("approvalId").asText();
+        assertEquals(204, decideWith(conversationId, approvalId,
+                "{\"decision\":\"DRAFT\",\"arguments\":{\"to\":[],\"subject\":\"Rente 2027\",\"body\":\"Bonjour\"}}"));
+        var events = stream.readAll();
+        var names = events.stream().map(SseEvent::name).toList();
+
+        assertEquals(ChatStreamEvent.DONE, names.getLast(), names.toString());
+        assertEquals("drafted", events.get(names.indexOf(ChatStreamEvent.TOOL_RESULT)).data().path("status").asText());
+        String toolMessage = messages(LLM.streamRequests.get(1)).stream()
+                .filter(m -> "tool".equals(m.path("role").asText()))
+                .map(m -> m.path("content").asText())
+                .findFirst().orElseThrow();
+        assertTrue(toolMessage.contains("<draft_handed_over_for_outlook>") && toolMessage.contains("Rente 2027"),
+                toolMessage);
+        var savedCall = savedMessage(messageId).toolCalls().get(0);
+        assertEquals("drafted", savedCall.path("status").asText());
+        assertEquals("Rente 2027", savedCall.path("arguments").path("subject").asText());
         verify(mailSender, never()).send(any(MimeMessage.class));
         assertEquals(0, jdbcTemplate.queryForObject("select count(*) from mail_log where conversation_id = ?",
                 Integer.class, conversationId));

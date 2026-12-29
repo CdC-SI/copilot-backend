@@ -289,6 +289,54 @@ class ToolCallRecorderTest {
                 "arguments modifiés annoncés avec le même identifiant");
     }
 
+    /** F25d : brouillon ouvert dans Outlook, l'outil n'est pas exécuté et le LLM sait que ZIA n'a rien envoyé. */
+    @Test
+    void draftedCallIsNotExecutedAndRecordsTheFinalArguments() throws Exception {
+        var approvals = new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(5), List.of(),
+                List.of("send_email"), null));
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var mail = approvalRecorder.wrap(tool("send_email", (in, ctx) -> fail("brouillon : rien n'est envoyé")))[0];
+        var ctx = contextWithSink(USER, CONVERSATION);
+
+        var result = CompletableFuture.supplyAsync(() -> mail.call("{\"subject\":\"Objet\"}", ctx));
+        var request = nextApprovalRequest();
+        var edited = Map.<String, Object>of("subject", "Objet corrigé");
+        assertEquals(ToolApprovalService.DecisionOutcome.RECORDED, approvals.decide(USER, CONVERSATION,
+                request.approvalId(), ToolApprovalService.Verdict.DRAFT, edited));
+
+        assertEquals(ToolCallRecorder.DRAFTED_RESULT.formatted("{\"subject\":\"Objet corrigé\"}"),
+                result.get(5, TimeUnit.SECONDS));
+        var call = approvalRecorder.calls().getFirst();
+        assertEquals(ToolCallRecord.STATUS_DRAFTED, call.status());
+        assertEquals(edited, call.arguments());
+        assertEquals(ToolCallRecord.STATUS_DRAFTED,
+                assertInstanceOf(ToolResultToken.class, List.copyOf(emitted).getLast()).status());
+        var announced = emitted.stream().filter(ToolCallToken.class::isInstance).map(ToolCallToken.class::cast)
+                .toList();
+        assertEquals(new ToolCallToken("1", "send_email", edited), announced.getLast(),
+                "brouillon final annoncé avec le même identifiant");
+    }
+
+    @Test
+    void draftedCallConsumesTheTurnBudget() throws Exception {
+        var approvals = new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(5), List.of(),
+                List.of("send_email"), null));
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var mail = approvalRecorder.wrap(tool("send_email", (in, ctx) -> fail("brouillon : rien n'est envoyé")))[0];
+        Map<String, Object> values = new HashMap<>(contextWithSink(USER, CONVERSATION).getContext());
+        values.put(ToolContextKeys.CTX_TOOL_CALL_BUDGET, new AtomicInteger(1));
+        var ctx = new ToolContext(values);
+
+        var first = CompletableFuture.supplyAsync(() -> mail.call("{\"subject\":\"Objet\"}", ctx));
+        approvals.decide(USER, CONVERSATION, nextApprovalRequest().approvalId(),
+                ToolApprovalService.Verdict.DRAFT, null);
+        first.get(5, TimeUnit.SECONDS);
+
+        assertEquals(ToolCallBudget.EXHAUSTED_MESSAGE, mail.call("{\"subject\":\"Autre\"}", ctx));
+        assertTrue(emitted.stream().noneMatch(ApprovalRequiredToken.class::isInstance),
+                "pas de nouvelle demande d'approbation");
+    }
+
     @Test
     void exhaustedBudgetRefusesWithoutAskingForApproval() {
         var approvals = approvalsFor(Duration.ofSeconds(5), "get_attachment_content");

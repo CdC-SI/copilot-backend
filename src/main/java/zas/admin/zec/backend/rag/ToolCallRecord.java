@@ -34,6 +34,8 @@ public record ToolCallRecord(int sequence, int step, String tool, Map<String, Ob
     public static final String STATUS_EXPIRED = "expired";
     /** Génération arrêtée (Stop, déconnexion) pendant l'attente d'approbation. */
     public static final String STATUS_CANCELLED = "cancelled";
+    /** F25d : appel non exécuté, l'utilisateur a repris le brouillon hors de ZIA (Outlook). */
+    public static final String STATUS_DRAFTED = "drafted";
 
     public ToolCallRecord {
         // Copie tolérant les valeurs nulles (ex. "limit": null fourni par le LLM), contrairement à Map.copyOf.
