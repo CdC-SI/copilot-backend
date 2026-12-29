@@ -1,5 +1,8 @@
 package zas.admin.zec.backend.actions.analyze;
 
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import zas.admin.zec.backend.actions.converse.Source;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
@@ -29,6 +32,7 @@ public class FeedbackDTO {
 
             // passage and translation fields (null for a whole-answer feedback)
             FeedbackType feedbackType,
+            Integer translationIndex, // rang de la traduction notée dans le message (null hors traduction)
             String segment,
             Integer segmentOffset, // position du passage dans sentence (départage les occurrences répétées)
             String sentence,
@@ -79,5 +83,12 @@ public class FeedbackDTO {
 
     // --- Status update request ---
     public record StatusUpdateRequest(FeedbackStatus status) {}
+
+    /** Statut en lot : tout ou rien, ids dédoublonnés. */
+    public record BulkStatusUpdateRequest(@NotEmpty @Size(max = 500) List<@NotNull Long> ids,
+                                          @NotNull FeedbackStatus status) {}
+
+    /** Feedbacks à traiter (statut NEW), toutes dates confondues. */
+    public record NewCounts(long answers, long passages, long translations, long sources, long total) {}
 }
 

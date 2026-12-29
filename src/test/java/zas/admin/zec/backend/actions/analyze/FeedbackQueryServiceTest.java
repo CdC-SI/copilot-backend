@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -151,6 +152,7 @@ class FeedbackQueryServiceTest {
         translation.setErrorType(TranslationErrorType.OMISSION);
         translation.setSegment(" ");
         translation.setSegmentOffset(7);
+        translation.setTranslationIndex(2);
         when(msgRepo.search(eq(FeedbackType.TRANSLATION), any(), any(), isNull(), isNull())).thenReturn(List.of(translation));
 
         assertThat(service.listMessages(null, false, null, null, FeedbackType.TRANSLATION)).singleElement().satisfies(m -> {
@@ -158,6 +160,7 @@ class FeedbackQueryServiceTest {
             assertThat(m.errorType()).isEqualTo(TranslationErrorType.OMISSION);
             assertThat(m.segment()).isEqualTo(" ");
             assertThat(m.segmentOffset()).isEqualTo(7);
+            assertThat(m.translationIndex()).isEqualTo(2);
         });
     }
 
@@ -217,6 +220,41 @@ class FeedbackQueryServiceTest {
 
         assertThatThrownBy(() -> service.updateSourceFeedbackStatus(7L, FeedbackStatus.TREATED))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void updateMessageFeedbackStatuses_dedupesIdsAndSavesAll() {
+        var first = message(1L, -1, FeedbackStatus.NEW, null, T0);
+        var second = message(2L, 1, FeedbackStatus.NEW, null, T0);
+        when(msgRepo.findAllById(Set.of(1L, 2L))).thenReturn(List.of(first, second));
+
+        service.updateMessageFeedbackStatuses(List.of(1L, 2L, 1L), FeedbackStatus.TREATED);
+
+        assertThat(first.getStatus()).isEqualTo(FeedbackStatus.TREATED);
+        assertThat(second.getStatus()).isEqualTo(FeedbackStatus.TREATED);
+        verify(msgRepo).saveAll(List.of(first, second));
+    }
+
+    @Test
+    void updateSourceFeedbackStatuses_unknownId_changesNothing() {
+        var known = source(1L, "doc", FeedbackStatus.NEW, null);
+        when(srcRepo.findAllById(Set.of(1L, 9L))).thenReturn(List.of(known));
+
+        assertThatThrownBy(() -> service.updateSourceFeedbackStatuses(List.of(1L, 9L), FeedbackStatus.OBSOLETE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("[9]");
+        assertThat(known.getStatus()).isEqualTo(FeedbackStatus.NEW);
+        verify(srcRepo, never()).saveAll(any());
+    }
+
+    @Test
+    void newCounts_sumsTheNewFeedbacksByKind() {
+        when(msgRepo.countByFeedbackTypeAndStatusAndSegmentIsNull(FeedbackType.ANSWER, FeedbackStatus.NEW)).thenReturn(1L);
+        when(msgRepo.countByFeedbackTypeAndStatusAndSegmentIsNotNull(FeedbackType.ANSWER, FeedbackStatus.NEW)).thenReturn(2L);
+        when(msgRepo.countByFeedbackTypeAndStatus(FeedbackType.TRANSLATION, FeedbackStatus.NEW)).thenReturn(3L);
+        when(srcRepo.countByStatus(FeedbackStatus.NEW)).thenReturn(4L);
+
+        assertThat(service.newCounts()).isEqualTo(new FeedbackDTO.NewCounts(1, 2, 3, 4, 10));
     }
 
     private static long days(FeedbackQueryService.TimeWindow window) {

@@ -49,6 +49,13 @@ public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback
 
     long countByTimestampBetweenAndCategory(LocalDateTime start, LocalDateTime end, FeedbackCategory category);
 
+    /** Compteurs « à traiter » (F33), toutes dates confondues : réponse entière, passage, traduction. */
+    long countByFeedbackTypeAndStatusAndSegmentIsNull(FeedbackType type, FeedbackStatus status);
+
+    long countByFeedbackTypeAndStatusAndSegmentIsNotNull(FeedbackType type, FeedbackStatus status);
+
+    long countByFeedbackTypeAndStatus(FeedbackType type, FeedbackStatus status);
+
     @Query(value = """
         select cast(cf.timestamp as date) as day,
             sum(case when cf.score = 1 then 1 else 0 end) as positive,
