@@ -32,6 +32,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ({@link ApprovalRequiredToken}) ; sinon le LLM reçoit un refus et l'appel est journalisé comme refusé, expiré ou
  * annulé.</p>
  *
+ * <p>F25b : la demande d'approbation d'un tool modifiable porte les arguments complets ; si l'utilisateur les modifie
+ * en approuvant, l'appel est exécuté et journalisé avec les arguments modifiés, annoncés par un second
+ * {@link ToolCallToken} de même identifiant.</p>
+ *
  * <p>Spring AI exécute séquentiellement les appels d'une même étape et crée un {@link ToolContext} par étape de la
  * boucle agentique : un changement d'instance de contexte marque une nouvelle étape. Une instance par tour.</p>
  */
@@ -53,6 +57,14 @@ public final class ToolCallRecorder {
             This tool call required the user's approval, which was not given in time. It was NOT executed. \
             Answer without its result and briefly tell the user that the action was not performed.
             </tool_call_not_approved>
+            """;
+    /** F25b : suffixe du résultat d'un appel exécuté avec des arguments modifiés par l'utilisateur. */
+    static final String EDITED_ARGUMENTS_NOTE = """
+
+            <user_edited_arguments>
+            The user edited the arguments before approving this call. It was executed with these arguments, which \
+            replace yours: %s
+            </user_edited_arguments>
             """;
 
     private final List<Document> turnDocuments;
@@ -194,44 +206,70 @@ public final class ToolCallRecorder {
             Map<String, Object> displayedArguments = eventArguments(arguments(toolInput));
             emit(toolContext, new ToolCallToken(callId, tool, displayedArguments));
 
+            String input = toolInput;
+            boolean edited = false;
             if (approvals != null && approvals.requiresApproval(tool,
                     contextValue(toolContext, ToolContextKeys.CTX_USER_ID),
                     contextValue(toolContext, ToolContextKeys.CTX_CONVERSATION_ID))) {
-                String refusal = awaitApproval(toolContext, callId, tool, displayedArguments);
+                // Budget du tour épuisé : refus sans demander une approbation (ni un brouillon à relire) inutile.
+                if (toolContext != null && ToolCallBudget.exhausted(toolContext.getContext())) {
+                    String result = ToolCallBudget.EXHAUSTED_MESSAGE;
+                    finish(record(callSequence, callStep, tool, toolInput, ToolCallRecord.STATUS_BUDGET_EXHAUSTED,
+                            System.nanoTime(), result.length(), turnDocuments.size()), toolContext, callId);
+                    return result;
+                }
+                var approval = awaitApproval(toolContext, callId, tool, toolInput, displayedArguments);
+                String refusal = refusalStatus(approval.decision());
                 if (refusal != null) {
                     String result = ToolCallRecord.STATUS_REJECTED.equals(refusal) ? REJECTED_RESULT : NOT_APPROVED_RESULT;
                     finish(record(callSequence, callStep, tool, toolInput, refusal, System.nanoTime(), result.length(),
                             turnDocuments.size()), toolContext, callId);
                     return result;
                 }
+                // F25b : arguments modifiés par l'utilisateur, exécutés, journalisés et annoncés à la place de ceux du
+                // LLM, qui les reçoit avec le résultat (le message d'appel conservé garde ses arguments d'origine).
+                if (approval.arguments() != null) {
+                    input = approval.arguments();
+                    edited = !arguments(input).equals(arguments(toolInput));
+                    emit(toolContext, new ToolCallToken(callId, tool, eventArguments(arguments(input))));
+                }
             }
 
             int documentsBefore = turnDocuments.size();
             long start = System.nanoTime();
             try {
-                String result = delegate.call(toolInput, toolContext);
-                finish(record(callSequence, callStep, tool, toolInput, statusOf(result), start,
+                String result = delegate.call(input, toolContext);
+                finish(record(callSequence, callStep, tool, input, statusOf(result), start,
                         result == null ? 0 : result.length(), documentsBefore), toolContext, callId);
-                return result;
+                return edited ? Objects.toString(result, "") + EDITED_ARGUMENTS_NOTE.formatted(input) : result;
             } catch (RuntimeException e) {
-                finish(record(callSequence, callStep, tool, toolInput, ToolCallRecord.STATUS_ERROR, start, 0,
+                finish(record(callSequence, callStep, tool, input, ToolCallRecord.STATUS_ERROR, start, 0,
                         documentsBefore), toolContext, callId);
                 throw e;
             }
         }
 
-        /** @return {@code null} si l'appel est approuvé, sinon le statut de refus ({@code ToolCallRecord.STATUS_*}) */
-        private String awaitApproval(ToolContext toolContext, String callId, String tool,
-                                     Map<String, Object> displayedArguments) {
+        /**
+         * Demande l'approbation de l'appel. Pour un tool modifiable (F25b), la demande porte les arguments complets.
+         * Sans utilisateur ou conversation dans le contexte, l'appel est annulé.
+         */
+        private ToolApprovalService.Approval awaitApproval(ToolContext toolContext, String callId, String tool,
+                                                           String toolInput, Map<String, Object> displayedArguments) {
             String userId = contextValue(toolContext, ToolContextKeys.CTX_USER_ID);
             String conversationId = contextValue(toolContext, ToolContextKeys.CTX_CONVERSATION_ID);
             if (userId == null || conversationId == null) {
-                return ToolCallRecord.STATUS_CANCELLED;
+                return new ToolApprovalService.Approval(ToolApprovalService.Decision.CANCELLED, null);
             }
             var request = approvals.open(userId, conversationId, tool);
-            emit(toolContext, new ApprovalRequiredToken(callId, request.approvalId(), tool, displayedArguments,
-                    request.expiresAt(), request.conversationGrantAllowed()));
-            return switch (approvals.await(request.approvalId())) {
+            emit(toolContext, new ApprovalRequiredToken(callId, request.approvalId(), tool,
+                    request.editable() ? arguments(toolInput) : displayedArguments, request.expiresAt(),
+                    request.conversationGrantAllowed(), request.editable()));
+            return approvals.awaitApproval(request.approvalId());
+        }
+
+        /** @return {@code null} si l'appel est approuvé, sinon le statut de refus ({@code ToolCallRecord.STATUS_*}) */
+        private static String refusalStatus(ToolApprovalService.Decision decision) {
+            return switch (decision) {
                 case APPROVED -> null;
                 case REJECTED -> ToolCallRecord.STATUS_REJECTED;
                 case EXPIRED -> ToolCallRecord.STATUS_EXPIRED;

@@ -45,6 +45,16 @@ public interface AttachmentRepository extends JpaRepository<AttachmentEntity, Lo
     /** Liste légère des pièces jointes (sans contenu OCR ni octets du fichier), dans l'ordre d'upload. */
     List<AttachmentSummary> findSummariesByConversationIdAndUserIdOrderByIdAsc(String conversationId, String userId);
 
+    /** Fichiers joints d'une conversation avec leur taille, sans contenu OCR ni octets (pièces jointes d'un mail, F25b). */
+    List<AttachmentFile> findFilesByConversationIdAndUserId(String conversationId, String userId);
+
+    interface AttachmentFile {
+        Long getId();
+        String getFilename();
+        Long getFileSize();
+        AttachmentStatus getStatus();
+    }
+
     /** Projection : seules ces colonnes sont lues. */
     interface AttachmentSummary {
         Long getId();

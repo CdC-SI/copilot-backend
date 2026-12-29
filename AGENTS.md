@@ -156,6 +156,11 @@ Les agents de code produisent souvent bien plus de code que nécessaire, sans ga
   en attente l'est haché (`email_verification`, purgée chaque jour). `users.email` n'est modifiée que par
   `UserRepository.updateEmail` (colonne `updatable = false`). Erreurs `UserEmailException` : code court dans `MESSAGE`
   (`EMAIL_INVALID`, `CODE_EXPIRED`…). Feature `MAIL` si le mail est activé et l'utilisateur actif avec le rôle USER.
+- **Envoi de mail** (F25b, tool `send_email` = `MailTool`, `MailSendService`) : proposé seulement si l'utilisateur a une
+  adresse validée (From = cette adresse, ou `zia.mail.from` + Reply-To si `zia.mail.send-as-user=false`). Approbation
+  **modifiable** (`zia.tools.approval.editable-tools`, délai `editable-timeout`) : `approval_required` porte les
+  arguments complets et `editable: true`, la décision `APPROVE` peut renvoyer des `arguments` modifiés (exécutés et
+  tracés à la place de l'original). Journal `mail_log` sans le corps du mail (nLPD).
 
 ## Bonnes pratiques
 

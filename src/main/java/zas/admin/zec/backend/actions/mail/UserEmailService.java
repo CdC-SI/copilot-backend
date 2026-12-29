@@ -116,7 +116,7 @@ public class UserEmailService {
             throw new UserEmailException(HttpStatus.CONFLICT, "EMAIL_ALREADY_VERIFIED");
         }
         var now = clock.instant();
-        var previous = verifications.findById(user.getUuid());
+        var previous = verifications.findByUserUuidForUpdate(user.getUuid());
         if (previous.isPresent() && previous.get().getSentAt().plus(properties.verification().resendDelay()).isAfter(now)) {
             throw new UserEmailException(HttpStatus.TOO_MANY_REQUESTS, "CODE_RESEND_DELAY");
         }
@@ -150,7 +150,7 @@ public class UserEmailService {
             throw new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_INVALID");
         }
         var user = lockedUser(username);
-        var verification = verifications.findById(user.getUuid())
+        var verification = verifications.findByUserUuidForUpdate(user.getUuid())
                 .filter(pending -> pending.getCodeHash() != null)
                 .orElseThrow(() -> new UserEmailException(HttpStatus.BAD_REQUEST, "CODE_NONE"));
         if (!verification.getExpiresAt().isAfter(clock.instant())) {
@@ -211,8 +211,11 @@ public class UserEmailService {
     /**
      * Adresse normalisée (minuscules) : une seule boîte, sans nom affiché ni forme {@code <…>}, de 320 caractères au
      * plus et dans un domaine autorisé. Le domaine est contrôlé sur la boîte analysée, qui est aussi celle utilisée.
+     * Sert aussi aux destinataires des mails envoyés depuis le chat (F25b).
+     *
+     * @throws UserEmailException {@code EMAIL_INVALID} ou {@code EMAIL_DOMAIN_NOT_ALLOWED} (message de l'exception)
      */
-    private String address(String rawEmail) {
+    public String address(String rawEmail) {
         var email = rawEmail == null ? "" : rawEmail.strip().toLowerCase(Locale.ROOT);
         if (email.isEmpty() || email.length() > MAX_EMAIL_LENGTH) {
             throw new UserEmailException(HttpStatus.BAD_REQUEST, "EMAIL_INVALID");

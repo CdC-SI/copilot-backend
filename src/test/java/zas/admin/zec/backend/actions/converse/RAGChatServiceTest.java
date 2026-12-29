@@ -48,6 +48,7 @@ import zas.admin.zec.backend.actions.artifact.Artifact;
 import zas.admin.zec.backend.actions.artifact.ArtifactService;
 import zas.admin.zec.backend.tools.ArtifactTool;
 import zas.admin.zec.backend.tools.ConversationAttachmentTool;
+import zas.admin.zec.backend.tools.MailTool;
 import zas.admin.zec.backend.tools.PresentationTool;
 import zas.admin.zec.backend.tools.TranslationTool;
 import zas.admin.zec.backend.tools.DocumentTool;
@@ -86,14 +87,19 @@ class RAGChatServiceTest {
     private final McpToolProvider mcpToolProvider = mock(McpToolProvider.class);
     private final ConversationDossierRepository dossierRepository = mock(ConversationDossierRepository.class);
     private final ArtifactService artifactService = mock(ArtifactService.class);
-    private final RAGChatService service = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
-            mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, PRESENTATION_TOOL,
-            mock(WorkspaceInferenceMonitoringService.class),
-            new DocumentToolProperties(10), mock(AttachmentRepository.class),
-            new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
-            new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
-                   ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS, mock(ApplicationEventPublisher.class)),
-            mcpToolProvider, dossierRepository, artifactService);
+    private final MailTool mailTool = mock(MailTool.class);
+    private final RAGChatService service = service(new ToolApprovalService(new ToolApprovalProperties(List.of(),
+            Duration.ofSeconds(1), List.of(), List.of(MailTool.NAME), null)));
+
+    private RAGChatService service(ToolApprovalService approvals) {
+        return new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(RAGTool.class), mock(DocumentTool.class),
+                mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, PRESENTATION_TOOL,
+                mailTool, mock(WorkspaceInferenceMonitoringService.class),
+                new DocumentToolProperties(10), mock(AttachmentRepository.class), approvals, PROMPTS,
+                new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
+                       ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), PROMPTS, mock(ApplicationEventPublisher.class)),
+                mcpToolProvider, dossierRepository, artifactService);
+    }
 
     private static final ConsultedSource PROCESS = new ConsultedSource("p", "business_process", "business_process",
             "Processus P", "https://bpanda/p", null, null, "2026.03.02", "Brouillon", "BP-1", null, List.of());
@@ -222,7 +228,7 @@ class RAGChatServiceTest {
         var ragTool = mock(RAGTool.class);
         var monitoring = mock(WorkspaceInferenceMonitoringService.class);
         var withTool = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), ragTool,
-                mock(DocumentTool.class), mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, PRESENTATION_TOOL, monitoring,
+                mock(DocumentTool.class), mock(ConversationAttachmentTool.class), mock(TranslationTool.class), ARTIFACT_TOOL, PRESENTATION_TOOL, mock(MailTool.class), monitoring,
                 new DocumentToolProperties(10), mock(AttachmentRepository.class),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
                 new ConversationMemory(new MemoryProperties(12000, 0.6, true), mock(ConversationSummaryRepository.class),
@@ -317,7 +323,7 @@ class RAGChatServiceTest {
         when(translationTool.available()).thenReturn(true);
         var withTranslation = new RAGChatService(ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP),
                 mock(RAGTool.class), mock(DocumentTool.class), mock(ConversationAttachmentTool.class), translationTool, ARTIFACT_TOOL,
-                PRESENTATION_TOOL,
+                PRESENTATION_TOOL, mailTool,
                 mock(WorkspaceInferenceMonitoringService.class), new DocumentToolProperties(10),
                 mock(AttachmentRepository.class),
                 new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))), PROMPTS,
@@ -338,9 +344,51 @@ class RAGChatServiceTest {
         var names = ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
                 .map(c -> c.getToolDefinition().name()).toList();
         assertTrue(names.containsAll(List.of("translate_text", "translate_file")), names.toString());
+        assertFalse(names.contains(MailTool.NAME), names.toString());
         var trace = tokens.stream().filter(TurnTraceToken.class::isInstance)
                 .map(t -> ((TurnTraceToken) t).trace()).reduce((first, last) -> last).orElseThrow();
         assertTrue(trace.prompts().containsKey("translation-rules/fr"), trace.prompts().toString());
+    }
+
+    /** F25b : l'utilisateur a une adresse validée, l'envoi de mails est offert et ses règles suivent le prompt système. */
+    @Test
+    void mailToolIsOfferedWithItsRulesToAUserWithAValidatedAddress() {
+        when(mailTool.available("user-1")).thenReturn(true);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        var tokens = service.answer(question(""), "user-1", HISTORY).collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        assertEquals(PROMPTS.get(PromptId.AGENTIC_SYSTEM, "fr").render("response_format", "COMPLETE").strip()
+                        + "\n\n" + PROMPTS.get(PromptId.MAIL_RULES, "fr").render(Map.of()).strip(),
+                text(prompt, MessageType.SYSTEM));
+        var names = ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .map(c -> c.getToolDefinition().name()).toList();
+        assertTrue(names.contains(MailTool.NAME), names.toString());
+        var trace = tokens.stream().filter(TurnTraceToken.class::isInstance)
+                .map(t -> ((TurnTraceToken) t).trace()).reduce((first, last) -> last).orElseThrow();
+        assertTrue(trace.prompts().containsKey("mail-rules/fr"), trace.prompts().toString());
+    }
+
+    /** F25b : sans approbation modifiable de l'envoi (configuration), l'outil n'est jamais offert, même adresse validée. */
+    @Test
+    void mailToolIsNotOfferedWithoutEditableApproval() {
+        when(mailTool.available("user-1")).thenReturn(true);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just("Réponse.<turn_meta status=\"answer\" used=\"\"/>")
+                .map(RAGChatServiceTest::chunk));
+
+        service(new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))))
+                .answer(question(""), "user-1", HISTORY).collectList().block(Duration.ofSeconds(10));
+
+        Prompt prompt = sentPrompt();
+        assertFalse(text(prompt, MessageType.SYSTEM).contains(
+                PROMPTS.get(PromptId.MAIL_RULES, "fr").render(Map.of()).strip()), "pas de règles d'envoi");
+        var names = ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .map(c -> c.getToolDefinition().name()).toList();
+        assertFalse(names.contains(MailTool.NAME), names.toString());
     }
 
     /** Outils zia-mcp (V1a) : découverts avec le jeton et la langue du tour, ajoutés aux tools natifs, sans doublon. */

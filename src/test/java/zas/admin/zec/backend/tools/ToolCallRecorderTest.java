@@ -27,6 +27,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -241,6 +243,7 @@ class ToolCallRecorderTest {
         assertEquals("get_attachment_content", request.tool());
         assertEquals(Map.of("attachmentId", 1), request.arguments());
         assertNotNull(request.expiresAt());
+        assertFalse(request.editable());
         assertFalse(executed.get());
 
         assertTrue(approvals.decide(USER, CONVERSATION, request.approvalId(), true));
@@ -250,6 +253,55 @@ class ToolCallRecorderTest {
         assertEquals(ToolCallRecord.STATUS_OK, approvalRecorder.calls().getFirst().status());
         assertEquals(ToolCallRecord.STATUS_OK,
                 assertInstanceOf(ToolResultToken.class, List.copyOf(emitted).getLast()).status());
+    }
+
+    @Test
+    void editableCallShowsTheFullArgumentsAndRunsWithTheEditedOnes() throws Exception {
+        var approvals = new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(5), List.of(),
+                List.of("send_email"), null));
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var received = new AtomicReference<String>();
+        var mail = approvalRecorder.wrap(tool("send_email", (in, ctx) -> {
+            received.set(in);
+            return "envoyé";
+        }))[0];
+        var ctx = contextWithSink(USER, CONVERSATION);
+        String longBody = "x".repeat(ToolCallRecorder.MAX_EVENT_ARGUMENT_LENGTH + 50);
+
+        var result = CompletableFuture.supplyAsync(() -> mail.call(
+                "{\"subject\":\"Objet\",\"body\":\"" + longBody + "\"}", ctx));
+        var request = nextApprovalRequest();
+        assertTrue(request.editable());
+        assertEquals(Map.of("subject", "Objet", "body", longBody), request.arguments(), "arguments complets");
+
+        var edited = Map.<String, Object>of("subject", "Objet corrigé", "body", "Corps");
+        assertEquals(ToolApprovalService.DecisionOutcome.RECORDED, approvals.decide(USER, CONVERSATION,
+                request.approvalId(), ToolApprovalService.Verdict.APPROVE, edited));
+
+        var executed = result.get(5, TimeUnit.SECONDS);
+        assertEquals("envoyé" + ToolCallRecorder.EDITED_ARGUMENTS_NOTE.formatted(received.get()), executed,
+                "arguments exécutés rendus au LLM");
+        assertEquals(edited, ToolCallRecorder.arguments(received.get()));
+        assertEquals(edited, approvalRecorder.calls().getFirst().arguments());
+        var announced = emitted.stream().filter(ToolCallToken.class::isInstance).map(ToolCallToken.class::cast)
+                .toList();
+        assertEquals(new ToolCallToken("1", "send_email", edited), announced.getLast(),
+                "arguments modifiés annoncés avec le même identifiant");
+    }
+
+    @Test
+    void exhaustedBudgetRefusesWithoutAskingForApproval() {
+        var approvals = approvalsFor(Duration.ofSeconds(5), "get_attachment_content");
+        var approvalRecorder = new ToolCallRecorder(turnDocuments, approvals);
+        var attachment = approvalRecorder.wrap(tool("get_attachment_content", (in, ctx) -> fail("budget épuisé")))[0];
+        Map<String, Object> values = new HashMap<>(contextWithSink(USER, CONVERSATION).getContext());
+        values.put(ToolContextKeys.CTX_TOOL_CALL_BUDGET, new AtomicInteger(0));
+        var ctx = new ToolContext(values);
+
+        assertEquals(ToolCallBudget.EXHAUSTED_MESSAGE, attachment.call("{}", ctx));
+
+        assertTrue(emitted.stream().noneMatch(ApprovalRequiredToken.class::isInstance));
+        assertEquals(ToolCallRecord.STATUS_BUDGET_EXHAUSTED, approvalRecorder.calls().getFirst().status());
     }
 
     @Test

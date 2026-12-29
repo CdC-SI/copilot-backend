@@ -25,12 +25,15 @@ class ToolApprovalPropertiesTest {
                 .withPropertyValues(
                         "zia.tools.approval.required-tools= list_insured_documents , get_attachment_content",
                         "zia.tools.approval.timeout=2m",
-                        "zia.tools.approval.conversation-grantable-tools=list_insured_documents")
+                        "zia.tools.approval.conversation-grantable-tools=list_insured_documents",
+                        "zia.tools.approval.editable-tools= send_email ")
                 .run(context -> {
                     var properties = context.getBean(ToolApprovalProperties.class);
                     assertEquals(List.of("list_insured_documents", "get_attachment_content"), properties.requiredTools());
                     assertEquals(Duration.ofMinutes(2), properties.timeout());
                     assertEquals(List.of("list_insured_documents"), properties.conversationGrantableTools());
+                    assertEquals(List.of("send_email"), properties.editableTools());
+                    assertEquals(Duration.ofMinutes(2), properties.editableTimeout(), "délai général par défaut");
                 });
     }
 

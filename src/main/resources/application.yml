@@ -207,6 +207,12 @@ zia:
       # Inférieur à spring.mvc.async.request-timeout, qui borne toute la réponse en streaming. Peut dépasser le délai
       # d'inactivité de la gateway (30 s) grâce au heartbeat du flux (zia.conversation.stream.heartbeat-interval).
       timeout: ${ZIA_TOOLS_APPROVAL_TIMEOUT:60s}
+      # F25b : tools dont l'utilisateur relit et peut modifier les arguments avant d'approuver l'appel (ex. brouillon
+      # de mail), toujours soumis à approbation et jamais autorisables pour la conversation.
+      editable-tools: ${ZIA_TOOLS_APPROVAL_EDITABLE_TOOLS:send_email}
+      # Délai d'approbation de ces tools (rédaction comprise). Au plus ~5 min : la connexion SSE est coupée toutes les
+      # 120 s (spring.mvc.async.request-timeout) et le frontend ne la reprend que 3 fois sans recevoir d'événement.
+      editable-timeout: ${ZIA_TOOLS_APPROVAL_EDITABLE_TIMEOUT:5m}
   # V1a : client MCP vers zia-mcp (outils métier : dossier assuré, etc.), désactivé par défaut. Injoignable : outils
   # absents des tours (chat disponible) et nouvel essai après retry-delay.
   mcp:
@@ -241,6 +247,12 @@ zia:
       code-ttl: ${ZIA_MAIL_CODE_TTL:15m}
       max-attempts: ${ZIA_MAIL_CODE_MAX_ATTEMPTS:5}
       resend-delay: ${ZIA_MAIL_CODE_RESEND_DELAY:60s}
+    # F25b : mails envoyés depuis le chat (tool send_email), après relecture par l'utilisateur.
+    max-recipients: ${ZIA_MAIL_MAX_RECIPIENTS:20}
+    max-attachments-size: ${ZIA_MAIL_MAX_ATTACHMENTS_SIZE:10MB}
+    # Expéditeur = adresse validée de l'utilisateur. À false si le relais SMTP refuse cet expéditeur : envoi depuis
+    # « from », avec l'adresse de l'utilisateur en Reply-To.
+    send-as-user: ${ZIA_MAIL_SEND_AS_USER:true}
 # F7 : traduction (jweb-zia-starter vers zia-translation), avec le jeton Blue de l'utilisateur. Sans URL (racine du
 # service, ex. https://gateway-d.zas.admin.ch/zia-trad), les outils de traduction ne sont pas proposés à l'agent.
 jweb:

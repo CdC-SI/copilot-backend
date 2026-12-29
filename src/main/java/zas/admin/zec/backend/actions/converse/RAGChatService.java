@@ -40,6 +40,7 @@ import zas.admin.zec.backend.rag.token.WorkspaceToken;
 import zas.admin.zec.backend.tools.ArtifactTool;
 import zas.admin.zec.backend.tools.ConversationAttachmentTool;
 import zas.admin.zec.backend.tools.DocumentTool;
+import zas.admin.zec.backend.tools.MailTool;
 import zas.admin.zec.backend.tools.PresentationTool;
 import zas.admin.zec.backend.tools.RAGTool;
 import zas.admin.zec.backend.tools.ToolApprovalService;
@@ -62,7 +63,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Stratégie {@link ChatService} "fonctionnalités complètes" : un unique {@link ChatClient} auquel
  * sont attribués les tools {@link RAGTool} (recherche documentaire sémantique), {@link DocumentTool}
  * (récupération exacte par métadonnées : liens sortants, chunks voisins, processus métier) et
- * {@link ConversationAttachmentTool} (pièces jointes), {@link ArtifactTool} (documents, F4a), {@link PresentationTool} (présentations, F24a) et {@link TranslationTool} (traduction, F7) si zia-translation est
+ * {@link ConversationAttachmentTool} (pièces jointes), {@link ArtifactTool} (documents, F4a), {@link PresentationTool} (présentations, F24a), {@link MailTool} (envoi de mails, F25b, si l'utilisateur a une adresse validée) et {@link TranslationTool} (traduction, F7) si zia-translation est
  * configuré. Le LLM décide lui-même d'invoquer ces tools via
  * tool-calling, sauf lorsque le workspace est fourni explicitement dans la question (correction d'une
  * inférence précédente) : une consigne prioritaire est alors ajoutée au message utilisateur courant pour rendre
@@ -100,6 +101,8 @@ public class RAGChatService extends AbstractChatService {
     private final ToolCallback[] toolCallbacks;
     /** Tools de traduction offerts (F7) : zia-translation configuré. */
     private final boolean translationTools;
+    /** Envoi de mails (F25b), offert seulement à un utilisateur ayant une adresse validée. */
+    private final MailTool mailTool;
     private final WorkspaceInferenceMonitoringService workspaceInferenceMonitoringService;
     private final DocumentToolProperties documentToolProperties;
     private final AttachmentRepository attachmentRepository;
@@ -120,6 +123,7 @@ public class RAGChatService extends AbstractChatService {
                           TranslationTool translationTool,
                           ArtifactTool artifactTool,
                           PresentationTool presentationTool,
+                          MailTool mailTool,
                           WorkspaceInferenceMonitoringService workspaceInferenceMonitoringService,
                           DocumentToolProperties documentToolProperties,
                           AttachmentRepository attachmentRepository,
@@ -132,9 +136,10 @@ public class RAGChatService extends AbstractChatService {
         this.internalChatClient = chatClientBuilder.build();
         this.translationTools = translationTool.available();
         this.toolCallbacks = translationTools
-                ? ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool,
+                ? ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool, mailTool,
                 translationTool)
-                : ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool);
+                : ToolCallbacks.from(ragTool, attachmentTool, documentTool, artifactTool, presentationTool, mailTool);
+        this.mailTool = mailTool;
         this.mcpToolProvider = mcpToolProvider;
         this.conversationDossierRepository = conversationDossierRepository;
         this.artifactService = artifactService;
@@ -241,10 +246,17 @@ public class RAGChatService extends AbstractChatService {
         if (!insuredDocumentsTool) {
             turnTools = without(turnTools, INSURED_DOCUMENT_READING_TOOL);
         }
+        // F25b : l'envoi de mails n'est offert, avec ses règles, qu'à un utilisateur ayant une adresse validée, et
+        // seulement si chaque envoi passe par la relecture de l'utilisateur (approbation modifiable).
+        if (!mailTool.available(userId) || !toolApprovalService.isEditable(MailTool.NAME)) {
+            turnTools = without(turnTools, MailTool.NAME);
+        }
+        boolean mailToolOffered = offers(turnTools, MailTool.NAME);
 
         Flux<Token> textTokens = internalChatClient
                 .prompt()
-                .system(agenticSystemPrompt(question, insuredDocumentsTool, documentReadingTool, toolContext))
+                .system(agenticSystemPrompt(question, mailToolOffered, insuredDocumentsTool, documentReadingTool,
+                        toolContext))
                 .messages(conversationMemory.window(userId, question.conversationId(), conversationHistory,
                         toPromptMessages(conversationHistory), promptVersions))
                 .toolCallbacks(toolCallRecorder.wrap(turnTools))
@@ -397,12 +409,12 @@ public class RAGChatService extends AbstractChatService {
     }
 
     /**
-     * Prompt système de l'agent, suivi des règles des tools de traduction s'ils sont offerts (F7), de celles de l'outil
-     * des documents d'un assuré s'il est offert, puis de celles de la lecture d'un document (F9e) : stable pour une
-     * configuration donnée (prefix caching).
+     * Prompt système de l'agent, suivi des règles des tools de traduction s'ils sont offerts (F7), de celles de l'envoi
+     * de mails s'il est offert (F25b), de celles de l'outil des documents d'un assuré s'il est offert, puis de celles de
+     * la lecture d'un document (F9e) : stable pour une configuration donnée (prefix caching).
      */
-    private String agenticSystemPrompt(Question question, boolean insuredDocumentsTool, boolean documentReadingTool,
-                                       Map<String, Object> toolContext) {
+    private String agenticSystemPrompt(Question question, boolean mailTool, boolean insuredDocumentsTool,
+                                       boolean documentReadingTool, Map<String, Object> toolContext) {
         // Prompt non orienté RAG : le LLM décide lui-même d'appeler le tool de recherche
         // documentaire, et répond directement aux demandes situationnelles (résumé, traduction...).
         Prompt prompt = promptRegistry.get(PromptId.AGENTIC_SYSTEM, question.language());
@@ -412,6 +424,11 @@ public class RAGChatService extends AbstractChatService {
             Prompt translationRules = promptRegistry.get(PromptId.TRANSLATION_RULES, question.language());
             ToolContextKeys.recordPrompt(toolContext, translationRules);
             system = system.strip() + "\n\n" + translationRules.render(Map.of()).strip();
+        }
+        if (mailTool) {
+            Prompt mailRules = promptRegistry.get(PromptId.MAIL_RULES, question.language());
+            ToolContextKeys.recordPrompt(toolContext, mailRules);
+            system = system.strip() + "\n\n" + mailRules.render(Map.of()).strip();
         }
         if (!insuredDocumentsTool) {
             return system;
