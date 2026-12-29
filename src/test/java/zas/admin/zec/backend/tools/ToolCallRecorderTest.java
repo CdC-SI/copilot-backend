@@ -290,6 +290,15 @@ class ToolCallRecorderTest {
                 "arguments modifiés annoncés avec le même identifiant");
     }
 
+    /** F25e : le corps d'un mail n'est jamais journalisé, même dans une entrée invalide conservée brute. */
+    @Test
+    void mailBodyIsNeverRecorded() {
+        assertEquals(Map.of("to", List.of("a@zas.admin.ch")),
+                ToolCallRecorder.recordedArguments("send_email", "{\"to\":[\"a@zas.admin.ch\"],\"body\":\"secret\"}"));
+        assertEquals(Map.of(), ToolCallRecorder.recordedArguments("send_email", "{\"body\":\"secret\""));
+        assertEquals(Map.of("_raw", "{\"body\":\"x\""), ToolCallRecorder.recordedArguments("search", "{\"body\":\"x\""));
+    }
+
     /** F25d : brouillon ouvert dans Outlook, l'outil n'est pas exécuté et le LLM sait que ZIA n'a rien envoyé. */
     @Test
     void draftedCallIsNotExecutedAndRecordsTheFinalArguments() throws Exception {

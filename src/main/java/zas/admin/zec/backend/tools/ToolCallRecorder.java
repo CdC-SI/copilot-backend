@@ -49,6 +49,7 @@ public final class ToolCallRecorder {
     /** Longueur maximale d'une valeur d'argument textuelle dans les événements (le journal persisté reste complet). */
     static final int MAX_EVENT_ARGUMENT_LENGTH = 300;
     private static final String MAIL_BODY = "body";
+    private static final String RAW_ARGUMENTS = "_raw";
 
     static final String REJECTED_RESULT = """
             <tool_call_rejected>
@@ -130,12 +131,13 @@ public final class ToolCallRecorder {
         return call;
     }
 
-    /** Arguments journalisés : ceux de l'appel, sans le corps d'un mail (F25e). */
+    /** Arguments journalisés : ceux de l'appel, sans le corps d'un mail, même dans une entrée invalide (F25e). */
     static Map<String, Object> recordedArguments(String tool, String input) {
         Map<String, Object> recorded = arguments(input);
-        if (MailTool.NAME.equals(tool) && recorded.containsKey(MAIL_BODY)) {
+        if (MailTool.NAME.equals(tool) && (recorded.containsKey(MAIL_BODY) || recorded.containsKey(RAW_ARGUMENTS))) {
             recorded = new LinkedHashMap<>(recorded);
             recorded.remove(MAIL_BODY);
+            recorded.remove(RAW_ARGUMENTS);
         }
         return recorded;
     }
@@ -147,7 +149,7 @@ public final class ToolCallRecorder {
         try {
             return JSON.readValue(input, MAP_TYPE);
         } catch (JacksonException e) {
-            return Map.of("_raw", input);
+            return Map.of(RAW_ARGUMENTS, input);
         }
     }
 
