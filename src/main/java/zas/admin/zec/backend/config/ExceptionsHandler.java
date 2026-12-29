@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import zas.admin.zec.backend.actions.artifact.ArtifactException;
 import zas.admin.zec.backend.actions.converse.ConversationConflictException;
 import zas.admin.zec.backend.actions.dossier.DossierException;
+import zas.admin.zec.backend.actions.mail.MailRequestException;
 import zas.admin.zec.backend.actions.mail.UserEmailException;
 import zas.admin.zec.backend.actions.task.TaskException;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
@@ -111,6 +112,15 @@ public class ExceptionsHandler {
     public ResponseEntity<Map<String, Object>> handleUserEmailException(HttpServletRequest request, UserEmailException e) {
         log.debug("Adresse mail ({}) : {} {}", e.getStatus().value(), e.getMessage(), request.getRequestURI());
         return ResponseEntity.status(e.getStatus()).body(body(e.getStatus(), e.getMessage(), request, null));
+    }
+
+    /** F25d : brouillon de mail refusé (pièce jointe) ; JSON explicite, la requête attend le fichier {@code .eml}. */
+    @ExceptionHandler(MailRequestException.class)
+    public ResponseEntity<Map<String, Object>> handleMailRequestException(HttpServletRequest request,
+                                                                          MailRequestException e) {
+        log.debug("Brouillon de mail refusé : {} {}", e.getMessage(), request.getRequestURI());
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
+                .body(body(HttpStatus.BAD_REQUEST, e.getMessage(), request, null));
     }
 
     private static String joinMessages(Collection<? extends MessageSourceResolvable> errors) {

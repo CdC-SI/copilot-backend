@@ -44,10 +44,14 @@ import java.util.stream.Stream;
 @Component
 public class ToolApprovalService {
 
-    public enum Decision { APPROVED, REJECTED, EXPIRED, CANCELLED }
+    /** {@code DRAFTED} (F25d) : l'utilisateur a repris le brouillon d'un tool modifiable hors de ZIA (Outlook). */
+    public enum Decision { APPROVED, REJECTED, EXPIRED, CANCELLED, DRAFTED }
 
-    /** Verdict de l'utilisateur sur une demande. */
-    public enum Verdict { APPROVE, REJECT, APPROVE_FOR_CONVERSATION }
+    /**
+     * Verdict de l'utilisateur sur une demande. {@code DRAFT} (F25d) : l'appel d'un tool modifiable n'est pas exécuté,
+     * l'utilisateur reprend lui-même le brouillon (arguments modifiés facultatifs, journalisés).
+     */
+    public enum Verdict { APPROVE, REJECT, APPROVE_FOR_CONVERSATION, DRAFT }
 
     /** Prise en compte d'un verdict. */
     public enum DecisionOutcome {
@@ -56,7 +60,10 @@ public class ToolApprovalService {
         UNKNOWN,
         /** {@link Verdict#APPROVE_FOR_CONVERSATION} pour un tool qui ne peut pas être autorisé pour la conversation. */
         NOT_GRANTABLE,
-        /** Arguments modifiés pour un tool non modifiable ou avec un verdict autre que {@link Verdict#APPROVE}. */
+        /**
+         * Arguments modifiés ou {@link Verdict#DRAFT} pour un tool non modifiable, ou arguments avec un verdict autre que
+         * {@link Verdict#APPROVE} ou {@link Verdict#DRAFT}.
+         */
         NOT_EDITABLE
     }
 
@@ -242,7 +249,9 @@ public class ToolApprovalService {
                 && (userId == null || conversationId == null || !canBeGrantedForConversation(request.tool()))) {
             return DecisionOutcome.NOT_GRANTABLE;
         }
-        if (arguments != null && (verdict != Verdict.APPROVE || !isEditable(request.tool()))) {
+        boolean editing = arguments != null || verdict == Verdict.DRAFT;
+        if (editing && (verdict == Verdict.REJECT || verdict == Verdict.APPROVE_FOR_CONVERSATION
+                || !isEditable(request.tool()))) {
             return DecisionOutcome.NOT_EDITABLE;
         }
         String editedArguments = arguments == null ? null : JSON.writeValueAsString(arguments);
@@ -257,8 +266,11 @@ public class ToolApprovalService {
             if (verdict == Verdict.APPROVE_FOR_CONVERSATION) {
                 grant(userId, conversationId, request.tool());
             }
-            var approval = verdict == Verdict.REJECT ? new Approval(Decision.REJECTED, null)
-                    : new Approval(Decision.APPROVED, editedArguments);
+            var approval = switch (verdict) {
+                case REJECT -> new Approval(Decision.REJECTED, null);
+                case DRAFT -> new Approval(Decision.DRAFTED, editedArguments);
+                case APPROVE, APPROVE_FOR_CONVERSATION -> new Approval(Decision.APPROVED, editedArguments);
+            };
             return request.decision().complete(approval) ? DecisionOutcome.RECORDED : DecisionOutcome.UNKNOWN;
         }
     }

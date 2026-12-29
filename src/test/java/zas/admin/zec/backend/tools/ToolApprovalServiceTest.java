@@ -344,6 +344,22 @@ class ToolApprovalServiceTest {
                 approvals.awaitApproval(request.approvalId()));
     }
 
+    /** F25d : « Ouvrir dans Outlook » tranche la demande sans exécuter, réservé aux outils modifiables. */
+    @Test
+    void draftVerdictIsReservedToEditableTools() {
+        var approvals = editingService();
+        var mail = approvals.open("u1", "c1", MAIL);
+        var attachment = approvals.open("u1", "c1", ATTACHMENT);
+
+        assertEquals(DecisionOutcome.NOT_EDITABLE, approvals.decide("u1", "c1", attachment.approvalId(),
+                Verdict.DRAFT, null));
+        assertEquals(DecisionOutcome.RECORDED, approvals.decide("u1", "c1", mail.approvalId(), Verdict.DRAFT,
+                Map.of("subject", "Objet corrigé")));
+
+        assertEquals(new Approval(Decision.DRAFTED, "{\"subject\":\"Objet corrigé\"}"),
+                approvals.awaitApproval(mail.approvalId()));
+    }
+
     @Test
     void editedArgumentsAreRefusedWithoutApprovingOrForANonEditableTool() {
         var approvals = editingService();

@@ -58,6 +58,14 @@ public final class ToolCallRecorder {
             Answer without its result and briefly tell the user that the action was not performed.
             </tool_call_not_approved>
             """;
+    /** F25d : l'utilisateur a ouvert le brouillon dans Outlook pour le terminer et l'envoyer lui-même. */
+    static final String DRAFTED_RESULT = """
+            <draft_opened_in_outlook>
+            The user opened this draft in Outlook to finish and send it from their own mailbox, with these final arguments: %s
+            ZIA did NOT send it. Do not call this tool again for this mail. Briefly tell the user that the draft is \
+            ready in Outlook and is sent from there; never claim it was sent.
+            </draft_opened_in_outlook>
+            """;
     /** F25b : suffixe du résultat d'un appel exécuté avec des arguments modifiés par l'utilisateur. */
     static final String EDITED_ARGUMENTS_NOTE = """
 
@@ -219,6 +227,14 @@ public final class ToolCallRecorder {
                     return result;
                 }
                 var approval = awaitApproval(toolContext, callId, tool, toolInput, displayedArguments);
+                if (approval.decision() == ToolApprovalService.Decision.DRAFTED) {
+                    // F25d : non exécuté ; le brouillon final (modifié ou non) est journalisé et rendu à l'agent.
+                    String draft = approval.arguments() != null ? approval.arguments() : toolInput;
+                    String result = DRAFTED_RESULT.formatted(draft);
+                    finish(record(callSequence, callStep, tool, draft, ToolCallRecord.STATUS_DRAFTED, System.nanoTime(),
+                            result.length(), turnDocuments.size()), toolContext, callId);
+                    return result;
+                }
                 String refusal = refusalStatus(approval.decision());
                 if (refusal != null) {
                     String result = ToolCallRecord.STATUS_REJECTED.equals(refusal) ? REJECTED_RESULT : NOT_APPROVED_RESULT;
@@ -270,7 +286,7 @@ public final class ToolCallRecorder {
         /** @return {@code null} si l'appel est approuvé, sinon le statut de refus ({@code ToolCallRecord.STATUS_*}) */
         private static String refusalStatus(ToolApprovalService.Decision decision) {
             return switch (decision) {
-                case APPROVED -> null;
+                case APPROVED, DRAFTED -> null;
                 case REJECTED -> ToolCallRecord.STATUS_REJECTED;
                 case EXPIRED -> ToolCallRecord.STATUS_EXPIRED;
                 case CANCELLED -> ToolCallRecord.STATUS_CANCELLED;

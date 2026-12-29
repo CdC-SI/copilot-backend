@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -114,6 +115,39 @@ class MailSendServiceTest {
         assertThat(message.getReplyTo()).containsExactly(new InternetAddress(USER_ADDRESS));
         assertThat(message.getRecipients(Message.RecipientType.CC)).isNull();
         assertThat(journal().getAttachments()).isNull();
+    }
+
+    /** F25d : l'utilisateur reçoit sa copie de l'envoi en Cci, sauf s'il est déjà destinataire. */
+    @Test
+    void theUserGetsABlindCopyUnlessAlreadyARecipient() throws Exception {
+        service(true).send("u1", "c1", MAIL);
+        assertThat(message.getRecipients(Message.RecipientType.BCC)).containsExactly(new InternetAddress(USER_ADDRESS));
+
+        var own = new MimeMessage((Session) null);
+        when(mailSender.createMimeMessage()).thenReturn(own);
+        service(true).send("u1", "c1", new OutgoingMail(USER_ADDRESS, List.of("paul.martin@zas.admin.ch"),
+                List.of(USER_ADDRESS), "Objet", "Corps", List.of()));
+        assertThat(own.getRecipients(Message.RecipientType.BCC)).isNull();
+    }
+
+    /** F25d : brouillon .eml non envoyé, sans expéditeur, avec le corps et les pièces jointes ; ni envoi ni journal. */
+    @Test
+    void draftIsAnUnsentEmlWithoutSenderNorJournal() throws Exception {
+        var eml = service(true).draft(new OutgoingMail(null, List.of(), List.of("eva.rossi@zas.admin.ch"),
+                "Rapport mensuel", BODY, MAIL.attachments()));
+
+        var parsed = new MimeMessage((Session) null, new java.io.ByteArrayInputStream(eml));
+        assertThat(parsed.getHeader("X-Unsent")).containsExactly("1");
+        assertThat(parsed.getFrom()).isNull();
+        assertThat(parsed.getRecipients(Message.RecipientType.TO)).isNull();
+        assertThat(parsed.getRecipients(Message.RecipientType.CC))
+                .containsExactly(new InternetAddress("eva.rossi@zas.admin.ch"));
+        assertThat(parsed.getSubject()).isEqualTo("Rapport mensuel");
+        var parts = leaves((Multipart) parsed.getContent());
+        assertThat((String) parts.get(1).getContent()).contains("<strong>Rapport</strong>");
+        assertThat(parts.get(2).getFileName()).isEqualTo("rapport.pdf");
+        verify(mailSender, never()).send(any(MimeMessage.class));
+        verify(mailLogs, never()).save(any());
     }
 
     @Test
