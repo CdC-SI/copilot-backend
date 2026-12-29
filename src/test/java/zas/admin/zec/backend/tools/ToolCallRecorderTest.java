@@ -282,7 +282,8 @@ class ToolCallRecorderTest {
         assertEquals("envoyé" + ToolCallRecorder.EDITED_ARGUMENTS_NOTE.formatted(received.get()), executed,
                 "arguments exécutés rendus au LLM");
         assertEquals(edited, ToolCallRecorder.arguments(received.get()));
-        assertEquals(edited, approvalRecorder.calls().getFirst().arguments());
+        assertEquals(Map.of("subject", "Objet corrigé"), approvalRecorder.calls().getFirst().arguments(),
+                "corps du mail non journalisé (F25e)");
         var announced = emitted.stream().filter(ToolCallToken.class::isInstance).map(ToolCallToken.class::cast)
                 .toList();
         assertEquals(new ToolCallToken("1", "send_email", edited), announced.getLast(),
