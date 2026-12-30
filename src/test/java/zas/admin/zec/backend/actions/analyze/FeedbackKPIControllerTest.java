@@ -13,8 +13,12 @@ import zas.admin.zec.backend.persistence.entity.FeedbackType;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -96,6 +100,59 @@ class FeedbackKPIControllerTest {
     }
 
     @Test
+    void bulkStatusUpdates_return204AndDelegateToService() throws Exception {
+        mvc.perform(patch("/api/feedback/messages/status").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\":[1,2],\"status\":\"TREATED\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(patch("/api/feedback/sources/status").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\":[3],\"status\":\"OBSOLETE\"}"))
+                .andExpect(status().isNoContent());
+
+        verify(queryService).updateMessageFeedbackStatuses(List.of(1L, 2L), FeedbackStatus.TREATED);
+        verify(queryService).updateSourceFeedbackStatuses(List.of(3L), FeedbackStatus.OBSOLETE);
+    }
+
+    @Test
+    void bulkStatusUpdate_invalidBody_returns400WithoutUpdate() throws Exception {
+        for (var body : List.of("{\"ids\":[],\"status\":\"TREATED\"}", "{\"status\":\"TREATED\"}",
+                "{\"ids\":[1]}", "{\"ids\":[null],\"status\":\"TREATED\"}")) {
+            mvc.perform(patch("/api/feedback/messages/status").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        var tooMany = LongStream.rangeClosed(1, 501).mapToObj(Long::toString).collect(Collectors.joining(","));
+        mvc.perform(patch("/api/feedback/sources/status").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\":[" + tooMany + "],\"status\":\"TREATED\"}"))
+                .andExpect(status().isBadRequest());
+
+        verify(queryService, never()).updateMessageFeedbackStatuses(any(), any());
+        verify(queryService, never()).updateSourceFeedbackStatuses(any(), any());
+    }
+
+    @Test
+    void bulkStatusUpdate_unknownId_propagatesLikeTheSingleUpdate() {
+        doThrow(new IllegalArgumentException("Feedbacks de message introuvables : [9]"))
+                .when(queryService).updateMessageFeedbackStatuses(List.of(9L), FeedbackStatus.TREATED);
+
+        // Aucun handler pour IllegalArgumentException (comme PATCH /messages/{id}/status) : erreur serveur de Spring Boot.
+        assertThatThrownBy(() -> mvc.perform(patch("/api/feedback/messages/status").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ids\":[9],\"status\":\"TREATED\"}")))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void newCount_returnsCountsByKind() throws Exception {
+        when(queryService.newCounts()).thenReturn(new FeedbackDTO.NewCounts(1, 2, 3, 4, 10));
+
+        mvc.perform(get("/api/feedback/new-count"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answers").value(1))
+                .andExpect(jsonPath("$.passages").value(2))
+                .andExpect(jsonPath("$.translations").value(3))
+                .andExpect(jsonPath("$.sources").value(4))
+                .andExpect(jsonPath("$.total").value(10));
+    }
+
+    @Test
     void reportConfig_getAndValidUpdate() throws Exception {
         var config = new FeedbackReportConfig(true, "0 0 8 * * MON", "Europe/Zurich", List.of("a@zas.ch"), 7);
         when(configService.get()).thenReturn(config);
@@ -122,6 +179,6 @@ class FeedbackKPIControllerTest {
     private static FeedbackDTO.MessageFeedback message() {
         return new FeedbackDTO.MessageFeedback(1L, "u1", "c1", "m1", 1, null, Instant.parse("2024-01-01T10:00:00Z"),
                 null, null, List.of(), FeedbackStatus.NEW, FeedbackCategory.WRONG_ANSWER,
-                FeedbackType.ANSWER, null, 3, null, null, null, null, null, null, null);
+                FeedbackType.ANSWER, null, null, 3, null, null, null, null, null, null, null);
     }
 }

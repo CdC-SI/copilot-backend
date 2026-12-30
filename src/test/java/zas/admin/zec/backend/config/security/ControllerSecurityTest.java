@@ -496,6 +496,9 @@ class ControllerSecurityTest {
         list.add(get("/api/feedback/sources", Access.ADMIN));
         list.add(json(HttpMethod.PATCH, "/api/feedback/messages/{id}/status", Access.ADMIN, "{\"status\":\"TREATED\"}", 1));
         list.add(json(HttpMethod.PATCH, "/api/feedback/sources/{id}/status", Access.ADMIN, "{\"status\":\"TREATED\"}", 1));
+        list.add(json(HttpMethod.PATCH, "/api/feedback/messages/status", Access.ADMIN, "{\"ids\":[1],\"status\":\"TREATED\"}"));
+        list.add(json(HttpMethod.PATCH, "/api/feedback/sources/status", Access.ADMIN, "{\"ids\":[1],\"status\":\"TREATED\"}"));
+        list.add(get("/api/feedback/new-count", Access.ADMIN));
         list.add(get("/api/feedback/report-config", Access.ADMIN));
         list.add(json(HttpMethod.PUT, "/api/feedback/report-config", Access.ADMIN,
                 "{\"enabled\":true,\"cronExpression\":\"0 0 8 * * MON\",\"zoneId\":\"Europe/Zurich\",\"recipients\":[\"a@zas.ch\"],\"lookbackDays\":7}"));

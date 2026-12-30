@@ -1,8 +1,11 @@
 package zas.admin.zec.backend.actions.analyze;
 
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import zas.admin.zec.backend.actions.analyze.FeedbackDTO.BulkStatusUpdateRequest;
 import zas.admin.zec.backend.actions.analyze.FeedbackDTO.MessageFeedback;
+import zas.admin.zec.backend.actions.analyze.FeedbackDTO.NewCounts;
 import zas.admin.zec.backend.actions.analyze.FeedbackDTO.SourceFeedback;
 import zas.admin.zec.backend.actions.analyze.FeedbackDTO.Stats;
 import zas.admin.zec.backend.actions.analyze.FeedbackDTO.StatusUpdateRequest;
@@ -58,6 +61,23 @@ public class FeedbackKPIController {
     @PatchMapping("/sources/{id}/status")
     public SourceFeedback updateSourceStatus(@PathVariable Long id, @RequestBody StatusUpdateRequest request) {
         return svc.updateSourceFeedbackStatus(id, request.status());
+    }
+
+    @PatchMapping("/messages/status")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateMessageStatuses(@Valid @RequestBody BulkStatusUpdateRequest request) {
+        svc.updateMessageFeedbackStatuses(request.ids(), request.status());
+    }
+
+    @PatchMapping("/sources/status")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateSourceStatuses(@Valid @RequestBody BulkStatusUpdateRequest request) {
+        svc.updateSourceFeedbackStatuses(request.ids(), request.status());
+    }
+
+    @GetMapping("/new-count")
+    public NewCounts newCount() {
+        return svc.newCounts();
     }
 
     @GetMapping("/report-config")

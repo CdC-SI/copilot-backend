@@ -28,6 +28,8 @@ public interface SourceFeedbackRepository extends JpaRepository<SourceFeedbackEn
 
     long countByTimestampBetweenAndCategory(LocalDateTime start, LocalDateTime end, FeedbackCategory category);
 
+    long countByStatus(FeedbackStatus status);
+
     @Query(value = """
         select sf.document_id as documentId,
             sum(case when sf.feedback_type = 'NEGATIVE' then 1 else 0 end) as negatives,

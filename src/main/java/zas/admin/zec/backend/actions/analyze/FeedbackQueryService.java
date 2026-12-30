@@ -1,11 +1,13 @@
 package zas.admin.zec.backend.actions.analyze;
 
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import zas.admin.zec.backend.actions.analyze.FeedbackDTO.*;
 import zas.admin.zec.backend.actions.converse.ConversationService;
 import zas.admin.zec.backend.actions.converse.Source;
+import zas.admin.zec.backend.persistence.entity.AbstractFeedbackEntity;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
 import zas.admin.zec.backend.persistence.entity.FeedbackType;
@@ -18,6 +20,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class FeedbackQueryService {
@@ -122,6 +126,38 @@ public class FeedbackQueryService {
         return toSourceDTO(entity);
     }
 
+    @Transactional
+    public void updateMessageFeedbackStatuses(List<Long> ids, FeedbackStatus status) {
+        updateStatuses(msgRepo, ids, status, "Feedbacks de message introuvables : ");
+    }
+
+    @Transactional
+    public void updateSourceFeedbackStatuses(List<Long> ids, FeedbackStatus status) {
+        updateStatuses(srcRepo, ids, status, "Feedbacks de source introuvables : ");
+    }
+
+    /** Tout ou rien : un id inconnu lève une exception avant toute modification. */
+    private static <E extends AbstractFeedbackEntity> void updateStatuses(JpaRepository<E, Long> repo, List<Long> ids,
+                                                                          FeedbackStatus status, String notFound) {
+        var distinctIds = Set.copyOf(ids);
+        var entities = repo.findAllById(distinctIds);
+        if (entities.size() != distinctIds.size()) {
+            var found = entities.stream().map(AbstractFeedbackEntity::getId).collect(Collectors.toSet());
+            throw new IllegalArgumentException(notFound + distinctIds.stream().filter(id -> !found.contains(id)).sorted().toList());
+        }
+        entities.forEach(e -> e.setStatus(status));
+        repo.saveAll(entities);
+    }
+
+    /** Feedbacks à traiter, toutes dates confondues : comptages seuls, aucune ligne chargée. */
+    public NewCounts newCounts() {
+        long answers = msgRepo.countByFeedbackTypeAndStatusAndSegmentIsNull(FeedbackType.ANSWER, FeedbackStatus.NEW);
+        long passages = msgRepo.countByFeedbackTypeAndStatusAndSegmentIsNotNull(FeedbackType.ANSWER, FeedbackStatus.NEW);
+        long translations = msgRepo.countByFeedbackTypeAndStatus(FeedbackType.TRANSLATION, FeedbackStatus.NEW);
+        long sources = srcRepo.countByStatus(FeedbackStatus.NEW);
+        return new NewCounts(answers, passages, translations, sources, answers + passages + translations + sources);
+    }
+
     private MessageFeedback toMessageDTO(MessageFeedbackEntity e, boolean includeDetails) {
         List<Source> sources = List.of();
         if (includeDetails) {
@@ -132,7 +168,7 @@ public class FeedbackQueryService {
                 e.getId(), e.getUserUuid(), e.getConversationUuid(), e.getMessageUuid(),
                 e.getScore(), e.getComment(), e.getTimestamp().atZone(ZoneId.systemDefault()).toInstant(),
                 e.getQuestion(), e.getAnswer(), sources, e.getStatus(), e.getCategory(),
-                e.getFeedbackType(), e.getSegment(), e.getSegmentOffset(), e.getSentence(), e.getErrorType(), e.getCorrection(),
+                e.getFeedbackType(), e.getTranslationIndex(), e.getSegment(), e.getSegmentOffset(), e.getSentence(), e.getErrorType(), e.getCorrection(),
                 e.getSourceLanguage(), e.getTargetLanguage(), e.getModel(), e.getPromptVersion()
         );
     }
