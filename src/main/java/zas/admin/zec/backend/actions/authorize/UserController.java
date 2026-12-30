@@ -1,5 +1,7 @@
 package zas.admin.zec.backend.actions.authorize;
 
+import zas.admin.zec.backend.actions.mail.UserEmailService;
+import zas.admin.zec.backend.config.security.DossierAccess;
 import zas.admin.zec.backend.config.security.ZasUser;
 import ch.admin.zas.jweb.securityevents.core.utils.OPDOOperation;
 import jakarta.validation.Valid;
@@ -15,20 +17,25 @@ import zas.admin.zec.backend.config.security.RequireAdmin;
 import zas.admin.zec.backend.tools.SecurityLogging;
 import zas.admin.zec.backend.tools.OpdoPersonalData;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/users")
 public class UserController {
     private static final String EPORTAL_GUEST_USERNAME = "00000000-0000-0000-0000-000000000000";
+    /** Fonction du profil annonçant l'envoi de mails (F25) : validation de l'adresse puis outil send_email. */
+    static final String MAIL_FEATURE = "MAIL";
 
     public record UserResponse(String userId) {}
     private final UserService userService;
     private final SecurityLogging securityLogging;
+    private final UserEmailService userEmailService;
 
-    public UserController(UserService userService, SecurityLogging securityLogging) {
+    public UserController(UserService userService, SecurityLogging securityLogging, UserEmailService userEmailService) {
         this.userService = userService;
         this.securityLogging = securityLogging;
+        this.userEmailService = userEmailService;
     }
 
     @GetMapping
@@ -111,7 +118,15 @@ public class UserController {
         }
         securityLogging.log("Accès au profil utilisateur", OPDOOperation.READING,
                 List.of(OpdoPersonalData.builder().field("firstName", profile.firstName()).field("lastName", profile.lastName()).build()));
-        return ResponseEntity.ok(profile);
+        List<String> features = new ArrayList<>();
+        if (DossierAccess.granted(authentication)) {
+            features.add(DossierAccess.FEATURE);
+        }
+        if (profile.status() == UserStatus.ACTIVE && profile.roles() != null
+                && profile.roles().contains(Role.USER.name()) && userEmailService.enabled()) {
+            features.add(MAIL_FEATURE);
+        }
+        return ResponseEntity.ok(profile.withFeatures(features));
     }
 
     @PostMapping()

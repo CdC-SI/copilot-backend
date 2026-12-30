@@ -1,5 +1,10 @@
 package zas.admin.zec.backend.actions.converse;
 
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
+import zas.admin.zec.backend.actions.task.TaskService;
+import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
+import zas.admin.zec.backend.tools.ToolApprovalService;
+import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,11 +20,14 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import zas.admin.zec.backend.prompts.PromptRegistry;
+import zas.admin.zec.backend.config.ChatClientConfig;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
 import zas.admin.zec.backend.actions.workspace.WorkspaceService;
 import zas.admin.zec.backend.config.properties.AttachmentOcrProperties;
 import zas.admin.zec.backend.persistence.entity.ConversationTitleEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 
@@ -53,11 +61,14 @@ class ConversationServiceTitleTest {
     void setUp() {
         lenient().when(chatModel.getOptions()).thenReturn(ChatOptions.builder().build());
         service = new ConversationService(mock(ConversationRepository.class), titleRepository,
-                mock(AttachmentRepository.class), mock(ChatServiceFactory.class), chatModel, mock(LlmOcrService.class),
+                mock(AttachmentRepository.class), mock(ChatServiceFactory.class), ChatClientConfig.builder(chatModel, ObservationRegistry.NOOP), mock(LlmOcrService.class),
                 mock(WorkspaceService.class), mock(ApplicationEventPublisher.class),
                 new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 1000,
-                        Duration.ofSeconds(5), Duration.ofHours(1)));
+                        Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
+                new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
+                new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class),
+                mock(TaskService.class), mock(ArtifactService.class));
     }
 
     @Test

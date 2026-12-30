@@ -1,5 +1,10 @@
 package zas.admin.zec.backend.actions.converse;
 
+import zas.admin.zec.backend.actions.artifact.ArtifactService;
+import zas.admin.zec.backend.actions.task.TaskService;
+import zas.admin.zec.backend.config.properties.ToolApprovalProperties;
+import zas.admin.zec.backend.tools.ToolApprovalService;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +19,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import zas.admin.zec.backend.prompts.PromptRegistry;
+import zas.admin.zec.backend.config.ChatClientConfig;
 import zas.admin.zec.backend.actions.summarize.LlmOcrService;
 import zas.admin.zec.backend.actions.upload.validation.UploadErrorCode;
 import zas.admin.zec.backend.actions.upload.validation.UploadException;
@@ -21,6 +28,7 @@ import zas.admin.zec.backend.actions.workspace.WorkspaceService;
 import zas.admin.zec.backend.config.properties.AttachmentOcrProperties;
 import zas.admin.zec.backend.persistence.entity.AttachmentEntity;
 import zas.admin.zec.backend.persistence.repository.AttachmentRepository;
+import zas.admin.zec.backend.persistence.repository.ConversationDossierRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationRepository;
 import zas.admin.zec.backend.persistence.repository.ConversationTitleRepository;
 
@@ -50,11 +58,14 @@ class ConversationServiceAttachmentTest {
     @BeforeEach
     void setUp() {
         service = new ConversationService(mock(ConversationRepository.class), mock(ConversationTitleRepository.class),
-                attachmentRepository, mock(ChatServiceFactory.class), mock(ChatModel.class), ocrService,
+                attachmentRepository, mock(ChatServiceFactory.class), ChatClientConfig.builder(mock(ChatModel.class), ObservationRegistry.NOOP), ocrService,
                 mock(WorkspaceService.class), eventPublisher,
                 new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 new AttachmentOcrProperties(AttachmentOcrProperties.Engine.PIPELINE, 2,
-                        Duration.ofSeconds(5), Duration.ofHours(1)));
+                        Duration.ofSeconds(5), Duration.ofHours(1)), new GenerationRegistry(),
+                new ToolApprovalService(new ToolApprovalProperties(List.of(), Duration.ofSeconds(1))),
+                new PromptRegistry(), mock(ConversationMemory.class), mock(ConversationDossierRepository.class),
+                mock(TaskService.class), mock(ArtifactService.class));
     }
 
     private static byte[] pdfWithPages(int pages) throws IOException {

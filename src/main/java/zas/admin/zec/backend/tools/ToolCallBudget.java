@@ -24,6 +24,11 @@ public final class ToolCallBudget {
 
     private ToolCallBudget() {}
 
+    /** Budget du tour épuisé, sans le consommer (avant une demande d'approbation). */
+    public static boolean exhausted(Map<String, Object> context) {
+        return context.get(ToolContextKeys.CTX_TOOL_CALL_BUDGET) instanceof AtomicInteger budget && budget.get() <= 0;
+    }
+
     /**
      * Consomme une unité du budget.
      *

@@ -6,8 +6,8 @@ decorator:
   datasource:
     flexy-pool:
       threshold.connection:
-        acquire: 1
-        lease: 0
+        acquire: 50
+        lease: 1000
 spring:
   profiles:
     include: workspace
@@ -62,6 +62,11 @@ spring:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:25}
     protocol: smtp
+    # Délais SMTP finis (ms) : un relais muet ne bloque ni la requête ni sa connexion à la base (code F25a).
+    properties:
+      mail.smtp.connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:10000}
+      mail.smtp.timeout: ${MAIL_TIMEOUT:10000}
+      mail.smtp.writetimeout: ${MAIL_WRITE_TIMEOUT:10000}
   h2:
     console:
       enabled: true
@@ -83,16 +88,15 @@ spring:
           log-prompt: ${OB_CHAT_CLIENT_PROMPT:false}
           log-completion: ${OB_CHAT_CLIENT_COMPLETION:false}
       internal:
-        api-key: ${OPENAI_API_KEY}
-        chat-model: ${INTERNAL_CHAT_MODEL}
-        chat-base-url: ${INTERNAL_CHAT_BASE_URL}
-        embedding-model: ${INTERNAL_EMBEDDING_MODEL}
-        embedding-base-url: ${INTERNAL_EMBEDDING_BASE_URL}
-        embedding-dimensions: ${EMBEDDING_DIMENSIONS:1024}
-        vision-model: ${VISION_MODEL}
-        vision-base-url: ${VISION_BASE_URL}
-        reranker-model: ${RERANKER_MODEL}
-        reranker-base-url: ${RERANKER_BASE_URL}
+        # Model-serving interne, noms partagés avec zia-rag et zia-translation ; URLs racine, sans /v1 (C4).
+        # Anciens noms (OPENAI_API_KEY, INTERNAL_*, VISION_*) lus en repli le temps de la promotion des values.
+        api-key: ${ZIA_INTERNAL_API_KEY:${OPENAI_API_KEY}}
+        chat-model: ${ZIA_LLM_MODEL:${INTERNAL_CHAT_MODEL}}
+        chat-base-url: ${ZIA_LLM_BASE_URL:${INTERNAL_CHAT_BASE_URL}}
+        embedding-model: ${ZIA_EMBEDDING_MODEL:${INTERNAL_EMBEDDING_MODEL}}
+        embedding-base-url: ${ZIA_EMBEDDING_BASE_URL:${INTERNAL_EMBEDDING_BASE_URL}}
+        vision-model: ${ZIA_VISION_MODEL:${VISION_MODEL}}
+        vision-base-url: ${ZIA_VISION_BASE_URL:${VISION_BASE_URL}}
 
     vectorstore:
       observations:
@@ -104,10 +108,13 @@ spring:
         index-type: hnsw
         table-name: vector_store
         initialize-schema: ${PG_VECTOR_INIT:false}
-        schema-name: ${PG_VECTOR_SCHEMA:public}
+        schema-name: ${PGVECTOR_SCHEMA_NAME:${PG_VECTOR_SCHEMA:public}}
   mvc:
     async:
       request-timeout: 120000
+  # T3 : restauration automatique des ThreadLocal (observation/trace, MDC correlation) dans les opérateurs Reactor.
+  reactor:
+    context-propagation: auto
   task:
     execution:
       pool:
@@ -115,8 +122,6 @@ spring:
         max-size: 50
         queue-capacity: 100
       thread-name-prefix: async-exec-
-py-backend:
-  baseUrl: http://copilot:8000
 embedding-service:
   base-url: ${EMBEDDING_SERVICE_BASE_URL}
   poll-interval: ${EMBEDDING_SERVICE_POLL_INTERVAL:3s}
@@ -132,11 +137,8 @@ embedding-service:
 attachment-ocr:
   engine: ${ATTACHMENT_OCR_ENGINE:pipeline}
   max-pages: ${ATTACHMENT_MAX_PAGES:1000}
-  poll-interval: ${ATTACHMENT_OCR_POLL_INTERVAL:5s}
+  poll-interval: ${ATTACHMENT_OCR_POLL_INTERVAL:2s}
   job-timeout: ${ATTACHMENT_OCR_JOB_TIMEOUT:1h}
-identity-check:
-  baseUrl: ${IDENTITY_CHECK_BASE_URL:https://api.int.adnovum-vips.ch}
-  call-back-url: ${IDENTITY_CHECK_CALL_BACK_URL:http://localhost:4200/tools}
 server:
   tomcat:
     max-swallow-size: -1
@@ -153,40 +155,120 @@ faq:
       limit: ${FAQ_SEMANTIC_MATCHING_LIMIT:10}
       metric: ${FAQ_SEMANTIC_MATCHING_METRIC:cosine_similarity}
 rag:
-  retrieving:
-    top-k: ${RAG_RETRIEVING_TOP_K:5}
-    query-expander:
-      enabled: ${RAG_RETRIEVING_QUERY_EXPANDER_ENABLED:true}
-      number-of-expansions: ${RAG_RETRIEVING_QUERY_EXPANDER_NUMBER_OF_EXPANSIONS:3}
-      include-original: ${RAG_RETRIEVING_QUERY_EXPANDER_INCLUDE_ORIGINAL:true}
-    query-compresser:
-      enabled: ${RAG_RETRIEVING_QUERY_COMPRESSER_ENABLED:true}
-    query-rewriter:
-      enabled: ${RAG_RETRIEVING_QUERY_REWRITER_ENABLED:true}
-    bm25:
-      enabled: ${RAG_RETRIEVING_BM25_ENABLED:false}
-      top-k: ${RAG_RETRIEVING_BM25_TOP_K:2}
-      text-search-config: ${RAG_RETRIEVING_BM25_TEXT_SEARCH_CONFIG:simple}
-  reranking:
-    cohere-api-key: ${COHERE_API_KEY:cohere_api_key}
-    score-threshold: ${RERANKING_SCORE_THRESHOLD:0.5}
-    enabled: ${RERANKING_ENABLED:true}
-    truncate-prompt-tokens: ${RERANKING_TRUNCATE_PROMPT_TOKENS:16384}
-    top-k: ${RERANKING_TOP_K:5}
+  # Recherche documentaire de RAGTool : service zia-rag (POST /api/v1/retrieval/documents), appelé avec le jeton Blue
+  # de l'utilisateur. Nombre de documents, mode, reranker et seuils : valeurs par défaut de zia-rag (ZIA_RAG_DEFAULT_*).
+  zia-rag:
+    base-url: ${ZIA_RAG_BASE_URL:}
+    connect-timeout: ${ZIA_RAG_CONNECT_TIMEOUT:2s}
+    read-timeout: ${ZIA_RAG_READ_TIMEOUT:20s}
   document-tool:
     max-tool-calls-per-turn: ${RAG_MAX_TOOL_CALLS_PER_TURN:10}
+zia:
+  llm:
+    # B4 : résilience du modèle de chat interne (internalChatModel).
+    resilience:
+      # Durée maximale d'un appel HTTP au LLM (flux compris), sous spring.mvc.async.request-timeout.
+      request-timeout: ${LLM_REQUEST_TIMEOUT:110s}
+      first-token-timeout: ${LLM_FIRST_TOKEN_TIMEOUT:30s}
+      # Tentatives sur erreur transitoire, uniquement avant le premier token.
+      max-attempts: ${LLM_MAX_ATTEMPTS:3}
+      initial-backoff: ${LLM_INITIAL_BACKOFF:500ms}
+      max-backoff: ${LLM_MAX_BACKOFF:4s}
+      circuit-breaker:
+        failure-rate-threshold: ${LLM_CB_FAILURE_RATE_THRESHOLD:50}
+        sliding-window-size: ${LLM_CB_SLIDING_WINDOW_SIZE:20}
+        minimum-number-of-calls: ${LLM_CB_MINIMUM_NUMBER_OF_CALLS:10}
+        wait-duration-in-open-state: ${LLM_CB_WAIT_DURATION_IN_OPEN_STATE:30s}
+      # Modèle de repli compatible OpenAI, désactivé tant que FALLBACK_CHAT_MODEL ou FALLBACK_CHAT_BASE_URL est vide.
+      fallback:
+        chat-model: ${FALLBACK_CHAT_MODEL:}
+        chat-base-url: ${FALLBACK_CHAT_BASE_URL:}
+        api-key: ${FALLBACK_API_KEY:${ZIA_INTERNAL_API_KEY:${OPENAI_API_KEY:}}}
+        reasoning-effort: ${FALLBACK_REASONING_EFFORT:}
+    # T3 : prix par million de tokens pour la métrique zia.llm.cost (optionnel ; clé = modèle renvoyé par le serveur).
+    # Exemple : models: { "[Qwen/Qwen3-32B]": { input: 0.5, cached-input: 0.1, output: 1.5 } }
+    pricing:
+      currency: ${LLM_PRICING_CURRENCY:CHF}
+  # B2 : mémoire conversationnelle (fenêtre de l'historique envoyé au LLM, résumé des tours anciens).
+  memory:
+    # Budget estimé (tokens) de l'historique, résumé compris ; au-delà, les tours les plus anciens sont retirés.
+    history-token-budget: ${MEMORY_HISTORY_TOKEN_BUDGET:12000}
+    # Part du budget conservée en tours complets après un résumé (hystérésis, prefix caching).
+    compaction-ratio: ${MEMORY_COMPACTION_RATIO:0.6}
+    summary-enabled: ${MEMORY_SUMMARY_ENABLED:true}
+  tools:
+    approval:
+      # Tools dont chaque appel doit être approuvé par l'utilisateur (T1), séparés par des virgules ; par défaut l'outil
+      # zia-mcp du dossier d'un assuré (F9a liste, F9e lecture ; démo : ajouter get_attachment_content).
+      required-tools: ${ZIA_TOOLS_APPROVAL_REQUIRED_TOOLS:list_insured_documents,read_insured_document}
+      # Parmi eux, ceux que l'utilisateur peut autoriser pour toute une conversation (F9a), autorisation persistée et
+      # supprimée avec la conversation. Jamais un tool qui agit (écriture, envoi).
+      conversation-grantable-tools: ${ZIA_TOOLS_APPROVAL_CONVERSATION_GRANTABLE_TOOLS:list_insured_documents,read_insured_document}
+      # Inférieur à spring.mvc.async.request-timeout, qui borne toute la réponse en streaming. Peut dépasser le délai
+      # d'inactivité de la gateway (30 s) grâce au heartbeat du flux (zia.conversation.stream.heartbeat-interval).
+      timeout: ${ZIA_TOOLS_APPROVAL_TIMEOUT:60s}
+      # F25b : tools dont l'utilisateur relit et peut modifier les arguments avant d'approuver l'appel (ex. brouillon
+      # de mail), toujours soumis à approbation et jamais autorisables pour la conversation.
+      editable-tools: ${ZIA_TOOLS_APPROVAL_EDITABLE_TOOLS:send_email}
+      # Délai d'approbation de ces tools (rédaction comprise). Au plus ~5 min : la connexion SSE est coupée toutes les
+      # 120 s (spring.mvc.async.request-timeout) et le frontend ne la reprend que 3 fois sans recevoir d'événement.
+      editable-timeout: ${ZIA_TOOLS_APPROVAL_EDITABLE_TIMEOUT:5m}
+  # V1a : client MCP vers zia-mcp (outils métier : dossier assuré, etc.), désactivé par défaut. Injoignable : outils
+  # absents des tours (chat disponible) et nouvel essai après retry-delay.
+  mcp:
+    enabled: ${ZIA_MCP_ENABLED:false}
+    base-url: ${ZIA_MCP_BASE_URL:http://localhost:8089}
+    endpoint: ${ZIA_MCP_ENDPOINT:/zia-mcp/mcp}
+    connect-timeout: ${ZIA_MCP_CONNECT_TIMEOUT:2s}
+    # Au-delà du délai de lecture de la façade Gaime et du budget de temps de read_insured_document côté zia-mcp (30 s).
+    request-timeout: ${ZIA_MCP_REQUEST_TIMEOUT:40s}
+    tools-cache-ttl: ${ZIA_MCP_TOOLS_CACHE_TTL:5m}
+    retry-delay: ${ZIA_MCP_RETRY_DELAY:30s}
+    # Liste blanche des outils MCP proposés à l'agent, séparés par des virgules.
+    tools: ${ZIA_MCP_TOOLS:list_insured_documents,read_insured_document}
+  conversation:
+    stream:
+      # Commentaire SSE envoyé pendant les silences du flux : la gateway coupe une connexion inactive au bout de 30 s.
+      heartbeat-interval: ${ZIA_SSE_HEARTBEAT_INTERVAL:15s}
+  # F8 : tâches longues en arrière-plan (« Mes tâches »), file en base partagée entre les instances.
+  tasks:
+    poll-interval: ${ZIA_TASKS_POLL_INTERVAL:2s}
+    # Bail d'une tâche en cours, renouvelé à chaque passage ; échu (instance arrêtée), la tâche passe en échec.
+    lease: ${ZIA_TASKS_LEASE:2m}
+    # Tâches exécutées en même temps par instance.
+    concurrency: ${ZIA_TASKS_CONCURRENCY:2}
+  # F25 : envoi de mails depuis le chat, désactivé par défaut. L'utilisateur valide d'abord son adresse (F25a) : un code
+  # lui est envoyé depuis « from » (relais spring.mail) ; seules les adresses des domaines autorisés sont acceptées.
+  mail:
+    enabled: ${ZIA_MAIL_ENABLED:false}
+    from: ${ZIA_MAIL_FROM:no-reply-zia-local@zas.admin.ch}
+    allowed-domains: ${ZIA_MAIL_ALLOWED_DOMAINS:zas.admin.ch}
+    verification:
+      code-ttl: ${ZIA_MAIL_CODE_TTL:15m}
+      max-attempts: ${ZIA_MAIL_CODE_MAX_ATTEMPTS:5}
+      resend-delay: ${ZIA_MAIL_CODE_RESEND_DELAY:60s}
+    # F25b : mails envoyés depuis le chat (tool send_email), après relecture par l'utilisateur.
+    max-recipients: ${ZIA_MAIL_MAX_RECIPIENTS:20}
+    max-attachments-size: ${ZIA_MAIL_MAX_ATTACHMENTS_SIZE:10MB}
+    # Expéditeur = adresse validée de l'utilisateur. À false si le relais SMTP refuse cet expéditeur : envoi depuis
+    # « from », avec l'adresse de l'utilisateur en Reply-To.
+    send-as-user: ${ZIA_MAIL_SEND_AS_USER:true}
+# F7 : traduction (jweb-zia-starter vers zia-translation), avec le jeton Blue de l'utilisateur. Sans URL (racine du
+# service, ex. https://gateway-d.zas.admin.ch/zia-trad), les outils de traduction ne sont pas proposés à l'agent.
+jweb:
+  zia:
+    translation:
+      url: ${ZIA_TRANSLATION_URL:}
+      polling:
+        # Durée maximale d'une traduction de document (tâche « Mes tâches »).
+        timeout: ${ZIA_TRANSLATION_TIMEOUT:30m}
 logging:
   level:
-    zas.admin.zec: DEBUG
-    org:
-      apache.catalina.core: DEBUG
-      springframework:
-        boot.web.servlet: TRACE
-        ai: DEBUG
-        security: DEBUG
-deepl:
-  auth-key: ${DEEPL_API_KEY:deepl_auth_key}
-  default-target-lang: 'fr'
+    zas.admin.zec: ${LOG_LEVEL_ZEC:INFO}
+    org.springframework.ai: ${LOG_LEVEL_SPRING_AI:INFO}
+    org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor: ${LOG_LEVEL_CHAT_CLIENT_ADVISOR:OFF}
+    org.springframework.security: ${LOG_LEVEL_SPRING_SECURITY:INFO}
+    com.vladmihalcea.flexypool: WARN
 zas:
   security:
     blue-token:
@@ -197,10 +279,6 @@ proxy:
   port: ${PROXY_PORT:8080}
   non-proxy-hosts: ${NON_PROXY_HOSTS:localhost,.admin.ch}
   enabled: true
-ai:
-  agent:
-    ii-data-folder: ${II_DATA_FOLDER}
-
 nuxeo:
   url: ${NUXEO_URL}
   username: ${NUXEO_USERNAME}
@@ -219,6 +297,31 @@ management:
   observations:
     enable:
       default: true
+  # T3 : traces OpenTelemetry. Les spans sont toujours créés (traceId/spanId dans les logs) ; l'export OTLP est
+  # désactivé par défaut. Langfuse : OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://<hôte>/api/public/otel/v1/traces et
+  # MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_HEADERS_AUTHORIZATION="Basic <base64(clé publique:clé secrète)>".
+  tracing:
+    sampling:
+      probability: ${OTEL_TRACES_SAMPLING_PROBABILITY:1.0}
+    export:
+      enabled: ${OTEL_TRACES_EXPORT_ENABLED:false}
+  opentelemetry:
+    resource-attributes:
+      deployment.environment: ${ENVIRONMENT:local}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  logging:
+    export:
+      otlp:
+        enabled: false
+  otlp:
+    metrics:
+      export:
+        # Les métriques restent exposées par Prometheus ; export OTLP optionnel.
+        enabled: ${OTEL_METRICS_EXPORT_ENABLED:false}
+        url: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:http://localhost:4318/v1/metrics}
   endpoints:
     web:
       exposure:
@@ -237,4 +340,3 @@ springdoc:
     operations-sorter: method
     tags-sorter: alpha
   packages-to-scan: zas.admin.zec.backend
-

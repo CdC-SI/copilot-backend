@@ -3,6 +3,7 @@ package zas.admin.zec.backend.actions.analyze;
 import org.springframework.stereotype.Service;
 import zas.admin.zec.backend.persistence.entity.FeedbackCategory;
 import zas.admin.zec.backend.persistence.entity.FeedbackStatus;
+import zas.admin.zec.backend.persistence.entity.FeedbackType;
 import zas.admin.zec.backend.persistence.repository.MessageFeedbackRepository;
 import zas.admin.zec.backend.persistence.repository.SourceFeedbackRepository;
 
@@ -61,7 +62,8 @@ public class FeedbackReportService {
 
         var pendingMessages = msgRepo.findByTimestampBetweenAndStatus(start, end, FeedbackStatus.NEW).stream()
                 .map(m -> new PendingItem(
-                        m.getTimestamp().atZone(ZoneId.systemDefault()).toInstant(), "Message", m.getCategory(), m.getQuestion()));
+                        m.getTimestamp().atZone(ZoneId.systemDefault()).toInstant(),
+                        m.getFeedbackType() == FeedbackType.TRANSLATION ? "Traduction" : "Message", m.getCategory(), m.getQuestion()));
 
         var pendingSources = srcRepo.findByTimestampBetweenAndStatus(start, end, FeedbackStatus.NEW).stream()
                 .map(s -> new PendingItem(

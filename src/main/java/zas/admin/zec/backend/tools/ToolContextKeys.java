@@ -2,7 +2,9 @@ package zas.admin.zec.backend.tools;
 
 import org.springframework.ai.document.Document;
 import reactor.core.publisher.Sinks;
+import zas.admin.zec.backend.prompts.Prompt;
 import zas.admin.zec.backend.rag.ChatStatus;
+import zas.admin.zec.backend.rag.CitationRefs;
 import zas.admin.zec.backend.rag.token.StatusToken;
 import zas.admin.zec.backend.rag.token.Token;
 
@@ -89,8 +91,40 @@ public final class ToolContextKeys {
      */
     public static final String CTX_LLM_USAGE = "llmUsage";
 
+    /**
+     * Clé d'une {@link Map} thread-safe ({@code <clé>/<langue>} → version) fournie par l'appelant : les tools y
+     * déposent les versions des prompts qu'ils utilisent, tracées avec le tour (cf.
+     * {@link #recordPrompt(Map, Prompt)}).
+     */
+    public static final String CTX_PROMPT_VERSIONS = "promptVersions";
+
+    /**
+     * Jeton Blue de l'utilisateur ({@code Bearer <jwt>}), transmis aux services internes appelés en son nom
+     * (zia-rag, T2) — non fourni par le LLM. Absent hors authentification JWT.
+     */
+    public static final String CTX_USER_TOKEN = "userToken";
+
+    /**
+     * Clé d'un {@link CitationRefs} fourni par l'appelant : références courtes ({@code ref}) des extraits lus pendant le
+     * tour, que l'agent cite {@code [n]} (cf. {@link #citationRef(Map, String)}).
+     */
+    public static final String CTX_CITATION_REFS = "citationRefs";
+
     private ToolContextKeys() {
         // Classe utilitaire — pas d'instanciation.
+    }
+
+    /** Référence de citation de l'extrait {@code id}, ou {@code null} si l'appelant ne gère pas les citations. */
+    public static Integer citationRef(Map<String, Object> context, String id) {
+        return id != null && context.get(CTX_CITATION_REFS) instanceof CitationRefs refs ? refs.refFor(id) : null;
+    }
+
+    /** Dépose la version d'un prompt dans {@link #CTX_PROMPT_VERSIONS}, si l'appelant l'a fourni. */
+    @SuppressWarnings("unchecked")
+    public static void recordPrompt(Map<String, Object> context, Prompt prompt) {
+        if (context.get(CTX_PROMPT_VERSIONS) instanceof Map<?, ?> versions) {
+            ((Map<String, String>) versions).put(prompt.traceKey(), prompt.version());
+        }
     }
 
     /**
@@ -104,11 +138,15 @@ public final class ToolContextKeys {
      * @param lang    code langue (fr / de / it) pour le message localisé
      * @param args    arguments optionnels de formatage (ex. nom du tool pour {@link ChatStatus#TOOL_USE})
      */
-    @SuppressWarnings("unchecked")
     public static void emitStatus(Map<String, Object> context, ChatStatus status, String lang, Object... args) {
+        emit(context, new StatusToken(status, lang, args));
+    }
+
+    /** Émet un {@link Token} dans le sink de statut du contexte, si présent (mêmes règles que {@link #emitStatus}). */
+    @SuppressWarnings("unchecked")
+    public static void emit(Map<String, Object> context, Token token) {
         if (context.get(CTX_STATUS_SINK) instanceof Sinks.Many<?> rawSink) {
-            var sink = (Sinks.Many<Token>) rawSink;
-            sink.tryEmitNext(new StatusToken(status, lang, args));
+            ((Sinks.Many<Token>) rawSink).tryEmitNext(token);
         }
     }
 }

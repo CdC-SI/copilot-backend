@@ -188,6 +188,19 @@ class EmbeddingJobProcessorTest {
     }
 
     @Test
+    @DisplayName("marks document FAILED with CONTENT_REJECTED when the moderation rejected the job")
+    void process_failsWhenModerationRejected() {
+        givenSubmittedJob("job-1");
+        when(client.status("job-1", USER)).thenReturn(new EmbeddingJobResponse("job-1", "failed", 2, 1, List.of(2),
+                "Page 2 failed content safety checks.", "moderation_rejected", null));
+
+        processor.process(DOC_ID);
+
+        assertEquals(EmbeddingStatus.FAILED, doc.getStatus());
+        assertEquals(UploadErrorCode.CONTENT_REJECTED, doc.getErrorCode());
+    }
+
+    @Test
     @DisplayName("does not fail a newer job when the previous job fails")
     void process_ignoresStaleFailure() {
         givenSubmittedJob("job-1");

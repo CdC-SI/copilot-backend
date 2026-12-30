@@ -37,8 +37,7 @@ import java.util.Map;
         "spring.ai.chat.internal.vision-base-url=http://127.0.0.1:1",
         "spring.ai.chat.internal.embedding-model=test-embedding",
         "spring.ai.chat.internal.embedding-base-url=http://127.0.0.1:1",
-        "spring.ai.chat.internal.reranker-model=test-reranker",
-        "spring.ai.chat.internal.reranker-base-url=http://127.0.0.1:1",
+        "rag.zia-rag.base-url=http://127.0.0.1:1",
         "embedding-service.base-url=http://127.0.0.1:1",
         "spring.activemq.broker-url=tcp://127.0.0.1:1",
         "spring.activemq.user=test",
@@ -46,11 +45,13 @@ import java.util.Map;
         "management.health.jms.enabled=false",
         "management.health.mail.enabled=false",
         "proxy.enabled=false",
-        "ai.agent.ii-data-folder=.",
         "nuxeo.url=http://127.0.0.1:1",
         "nuxeo.username=test",
         "nuxeo.password=test",
-        "logging.level.org.springframework=INFO"
+        "logging.level.org.springframework=INFO",
+        // F8 : le worker des tâches ne réserve rien pendant les tests (TaskRepositoryIT pilote les transitions).
+        "zia.tasks.concurrency=0",
+        "zia.tasks.poll-interval=1h"
 })
 @Import(LocalConfig.class)
 @Transactional
@@ -85,8 +86,8 @@ public abstract class AbstractDocumentLookupIT {
     }
 
     protected static DocumentLookup.LookupRequest request(List<MetadataFilterSpec> filters, String userId,
-                                                          boolean internalAccess, String language) {
-        return new DocumentLookup.LookupRequest(filters, 5, userId, internalAccess, language, true);
+                                                          String language) {
+        return new DocumentLookup.LookupRequest(filters, 5, userId, language, true);
     }
 
     protected static List<String> ids(DocumentLookup.LookupResult result) {

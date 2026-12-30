@@ -225,6 +225,18 @@ class AttachmentJobProcessorTest {
     }
 
     @Test
+    @DisplayName("fails with CONTENT_REJECTED when the moderation rejected the job")
+    void process_failsOnModerationRejection() {
+        givenSubmittedJob();
+        when(client.status("job-1", USER)).thenReturn(new EmbeddingJobResponse("job-1", "failed", 4, 3, List.of(4),
+                "Page 4 failed content safety checks.", "moderation_rejected", null));
+
+        processor.process(ID);
+
+        verify(repository).markFailed(ID, "job-1", UploadErrorCode.CONTENT_REJECTED);
+    }
+
+    @Test
     @DisplayName("does nothing when the attachment is no longer pending")
     void process_ignoresMissingAttachment() {
         when(repository.findPendingJob(ID)).thenReturn(Optional.empty());

@@ -73,6 +73,14 @@ public class MessageEntity {
     @Column(name = "tool_calls", columnDefinition = "jsonb")
     private List<Map<String, Object>> toolCalls;
 
+    /**
+     * Traductions de zia-translation faites pendant le tour : {@code [{sourceText, translatedText, metadata}]}.
+     * Lues par les feedbacks de traduction ; {@code null} si le tour n'a rien traduit.
+     */
+    @Type(JsonType.class)
+    @Column(name = "translation_meta", columnDefinition = "jsonb")
+    private List<Map<String, Object>> translationMeta;
+
     /** Tokens consommés par le tour (cf. {@code TurnUsage}). Écrit pour les évaluations, jamais relu. */
     @Type(JsonType.class)
     @Column(name = "usage", columnDefinition = "jsonb")
@@ -85,4 +93,8 @@ public class MessageEntity {
      */
     @Column(name = "workspace")
     private String workspace;
+
+    /** Réponse assistant interrompue par l'utilisateur (Stop) : seul le texte streamé avant l'arrêt est enregistré. */
+    @Column(name = "interrupted", nullable = false)
+    private boolean interrupted;
 }

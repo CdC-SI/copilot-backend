@@ -6,14 +6,15 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.tika.Tika;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.MimeTypeUtils;
+import zas.admin.zec.backend.config.ChatClientConfig;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -21,6 +22,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 @Slf4j
 @Service
@@ -36,19 +38,28 @@ public class LlmOcrService {
             "image/tiff"
     );
 
-    private final ChatModel visionModel;
+    private final ChatClient visionChatClient;
     private final Tika tika = new Tika();
 
-    public LlmOcrService(@Qualifier("visionModel") ChatModel visionModel) {
-        this.visionModel = visionModel;
+    public LlmOcrService(@Qualifier(ChatClientConfig.VISION_CHAT_CLIENT_BUILDER) ChatClient.Builder visionChatClientBuilder) {
+        this.visionChatClient = visionChatClientBuilder.build();
     }
 
     public String ocrFile(byte[] fileBytes) throws IOException {
+        return ocrFile(fileBytes, () -> true);
+    }
+
+    /**
+     * @param shouldContinue vérifié entre chaque page d'un PDF multi-page ; permet d'interrompre
+     *                        une extraction longue si l'appelant a été annulé (ex. : pièce jointe supprimée).
+     *                        N'interrompt pas un appel LLM déjà en cours (image, ou page PDF courante).
+     */
+    public String ocrFile(byte[] fileBytes, BooleanSupplier shouldContinue) throws IOException {
         String mimeType = detectMimeType(fileBytes);
         log.info("Detected MIME type: {}", mimeType);
 
         if ("application/pdf".equals(mimeType)) {
-            return ocrPdfDocument(fileBytes);
+            return ocrPdfDocument(fileBytes, shouldContinue);
         } else if (IMAGE_MIME_TYPES.contains(mimeType)) {
             return ocrImage(fileBytes);
         } else {
@@ -81,7 +92,7 @@ public class LlmOcrService {
         }
     }
 
-    private String ocrPdfDocument(byte[] pdfBytes) throws IOException {
+    private String ocrPdfDocument(byte[] pdfBytes, BooleanSupplier shouldContinue) throws IOException {
         int dpi = 150;
 
         String ocrPrompt = """
@@ -97,6 +108,11 @@ public class LlmOcrService {
             int pages = doc.getNumberOfPages();
 
             for (int i = 0; i < pages; i++) {
+                if (!shouldContinue.getAsBoolean()) {
+                    log.info("Extraction OCR interrompue après la page {} / {} (annulation demandée)", i, pages);
+                    break;
+                }
+
                 byte[] pngBytes = renderPagePng(renderer, i, dpi);
                 String pageText = performOcr(pngBytes, ocrPrompt);
 
@@ -142,8 +158,7 @@ public class LlmOcrService {
                 .media(new Media(MimeTypeUtils.IMAGE_PNG, new ByteArrayResource(pngBytes)))
                 .build();
 
-        var response = visionModel.call(new Prompt(userMessage));
-        return response.getResult().getOutput().getText();
+        return visionChatClient.prompt(new Prompt(userMessage)).call().content();
     }
 
     private static byte[] renderPagePng(PDFRenderer renderer, int pageIndex, int dpi) throws IOException {

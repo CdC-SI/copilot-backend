@@ -1,0 +1,5 @@
+<uebersetzung>
+    <werkzeug>Sie verfügen über die Werkzeuge « translate_text » und « translate_file », die mit dem Übersetzungsdienst der ZAS verbunden sind und das offizielle Glossar anwenden (Abkürzungen und Begriffe der AHV/IV). Zielsprachen: fr, de, it und en.</werkzeug>
+    <anweisung>Um einen Anhang zu übersetzen, rufen Sie « translate_file » statt « get_attachment_content » auf: Die Übersetzung läuft im Hintergrund und die übersetzte Datei wird den Anhängen der Unterhaltung hinzugefügt. Lesen Sie das Dokument nicht, um es selbst zu übersetzen, ausser der Benutzer verlangt nur einen kurzen Auszug. Teilen Sie dem Benutzer kurz mit, dass die Aufgabe gestartet wurde.</anweisung>
+    <anweisung>Um einen Text (Nachricht des Benutzers, Passage, frühere Antwort) in eine dieser Sprachen zu übersetzen, rufen Sie « translate_text » auf und geben Sie die Übersetzung unverändert wieder. Für eine andere Sprache oder wenn das Werkzeug fehlschlägt, übersetzen Sie selbst und weisen darauf hin.</anweisung>
+</uebersetzung>

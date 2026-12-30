@@ -1,9 +1,9 @@
 package zas.admin.zec.backend.config;
 
-import lombok.extern.slf4j.Slf4j;
+import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.restclient.autoconfigure.RestClientSsl;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -17,22 +17,18 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
 import reactor.netty.transport.ProxyProvider;
 import zas.admin.zec.backend.config.properties.*;
+import zas.admin.zec.backend.observability.CorrelationId;
 
-@Slf4j
 @Configuration
 @EnableJpaAuditing
 @EnableConfigurationProperties({ApplicationProperties.class, FAQSearchProperties.class,
-        RerankingProperties.class, DeepLProperties.class, ProxyProperties.class,
-        IdentityCheckProperties.class, RetrievingProperties.class, EmbeddingServiceProperties.class,
-        AttachmentOcrProperties.class})
+        ProxyProperties.class,
+        EmbeddingServiceProperties.class, AttachmentOcrProperties.class, ZiaRagProperties.class})
 public class WebClientConfig {
     private final ProxyProperties proxyProperties;
-    private final IdentityCheckProperties identityCheckProperties;
 
-
-    public WebClientConfig(ProxyProperties proxyProperties, IdentityCheckProperties identityCheckProperties) {
+    public WebClientConfig(ProxyProperties proxyProperties) {
         this.proxyProperties = proxyProperties;
-        this.identityCheckProperties = identityCheckProperties;
     }
 
     @Bean
@@ -51,9 +47,16 @@ public class WebClientConfig {
                 .clientConnector(new ReactorClientHttpConnector(httpClient));
     }
 
+    /**
+     * Builder des appels internes (service d'embedding) : observé (spans client, {@code traceparent}) et
+     * porteur de l'en-tête {@code X-Correlation-Id}.
+     */
     @Bean(name = "clientBuilderForInternalCalls")
-    public WebClient.Builder noProxyWebClientBuilder(InternalChatModelProperties internalChatModelProperties) {
+    public WebClient.Builder noProxyWebClientBuilder(InternalChatModelProperties internalChatModelProperties,
+                                                     ObjectProvider<ObservationRegistry> observationRegistry) {
         return WebClient.builder()
+                .observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
+                .filter(CorrelationId.webClientFilter())
                 .defaultHeaders(headers -> headers.setBearerAuth(internalChatModelProperties.apiKey()));
     }
 
@@ -89,18 +92,5 @@ public class WebClientConfig {
         executor.setThreadNamePrefix("EmbeddingJobExecutor-");
         executor.initialize();
         return executor;
-    }
-
-    @Bean(name = "identityCheckRestClient")
-    public RestClient identityCheckRestClient(RestClient.Builder builder, RestClientSsl ssl) {
-        RestClient.Builder clientBuilder = builder.baseUrl(identityCheckProperties.baseUrl());
-        try {
-            //TODO keystore broken
-            //clientBuilder.apply(ssl.fromBundle("identity-check-client"));
-        } catch (Exception ex) {
-            log.error(ex.getMessage(), ex);
-        }
-
-        return clientBuilder.build();
     }
 }
